@@ -2193,6 +2193,7 @@ const FORUM_POST_SCHEMA = `{
   "replies": [
     {
       "author": "虚构网名",
+      "replyTo": "被回复人的网名（直接回复层主就填层主网名，接上一条楼中楼就填那条的作者名）",
       "content": [
         { "src": "目标语言的楼中楼原文", "zh": "对应的简体中文译文" }
       ]
@@ -2745,6 +2746,7 @@ function sanitizePosts(arr, limit, replyLimit) {
     replies: (rcap > 0 && Array.isArray(p?.replies))
       ? p.replies.slice(0, rcap).map(r => ({
         author: str(r?.author) || '匿名网友',
+        ...(str(r?.replyTo) ? { replyTo: str(r.replyTo) } : {}),
         ...forumTextFields(r, ['content']),
       })).filter(r => r.content)
       : [],
@@ -6172,9 +6174,13 @@ function cardHtml(t) {
       ? `<button type="button" class="reply-fold-btn" data-key="${escapeHtml(rKey)}">${isExp ? '收起回复' : `展开其余 ${allReplies.length - 2} 条回复`}</button>`
       : '';
     const repliesHtml = allReplies.length
-      ? `<div class="post-replies">${shownReplies.map(r =>
-          `<div class="reply-item"><b>${escapeHtml(r.author)}:</b><span class="reply-body">${forumTextHtml(r, 'content')}</span></div>`
-        ).join('')}${foldBtn}</div>`
+      ? `<div class="post-replies">${shownReplies.map(r => {
+          const to = str(r?.replyTo);
+          const head = to && to !== str(r.author)
+            ? `<b>${escapeHtml(r.author)}</b><em class="reply-to">回复</em><b>${escapeHtml(to)}:</b>`
+            : `<b>${escapeHtml(r.author)}:</b>`;
+          return `<div class="reply-item">${head}<span class="reply-body">${forumTextHtml(r, 'content')}</span></div>`;
+        }).join('')}${foldBtn}</div>`
       : '';
 
     return `
@@ -8175,16 +8181,33 @@ function stColorClass(topic) {
   return XHS_THEMES[idx] || 'peach';
 }
 
-function stTopicItemHtml(t) {
+function stFollowChipHtml(t) {
+  const checked = t.lastCheck === weiboTodayKey();
+  const color = stColorClass(t);
+  const id = escapeHtml(t.id);
+  return `<div class="st-fchip">
+    <button type="button" class="st-item-open st-fchip-open" data-id="${id}">
+      <span class="st-fchip-ava xhs-t-${color}">${initial(t.name)}</span>
+      <span class="st-fchip-name" dir="auto">${escapeHtml(t.name)}</span>
+    </button>
+    <button type="button" class="st-mini-btn st-check-btn st-fchip-sign${checked ? ' is-on' : ''}" data-id="${id}"${checked ? ' disabled' : ''}>${checked ? '已签' : '签到'}</button>
+  </div>`;
+}
+
+function stTopicItemHtml(t, idx = -1) {
   const d = getData();
   const count = stPostsOf(t.id, d).length;
   const checked = t.lastCheck === weiboTodayKey();
   const kind = stKindLabel(t.kind);
   const color = stColorClass(t);
   const id = escapeHtml(t.id);
+  const rankHtml = idx >= 0
+    ? `<span class="st-rank${idx < 3 ? ` is-top${idx + 1}` : ''}">${idx + 1}</span>`
+    : '';
 
   return `<div class="st-item" data-id="${id}">
     <button type="button" class="st-item-open" data-id="${id}">
+      ${rankHtml}
       <span class="st-item-ava xhs-t-${color}">${initial(t.name)}</span>
       <span class="st-item-body">
         <span class="st-item-top">
@@ -8192,7 +8215,7 @@ function stTopicItemHtml(t) {
           <em class="st-kind-tag is-${escapeHtml(t.kind || 'topic')}">${escapeHtml(kind)}</em>
         </span>
         <span class="st-item-desc" dir="auto">${escapeHtml(str(t.desc) || `聊聊关于${t.name}的一切`)}</span>
-        <span class="st-item-meta">${count} 条帖子${t.follow ? (t.streak ? ` · 已连签 ${t.streak} 天` : ' · 已关注') : ''}</span>
+        <span class="st-item-meta">${count} 帖${t.follow ? (t.streak ? ` · 连签 ${t.streak} 天` : ' · 已关注') : ''}</span>
       </span>
     </button>
     <div class="st-item-acts">
@@ -8217,9 +8240,13 @@ function stPostCardHtml(p) {
             </div>
             <div class="post-text">${forumTextHtml(c, 'content')}</div>
             ${(c.replies || []).length
-              ? `<div class="post-replies">${c.replies.map(r => `
-                  <div class="reply-item"><b>${escapeHtml(r.author)}:</b><span class="reply-body">${forumTextHtml(r, 'content')}</span></div>
-                `).join('')}</div>`
+              ? `<div class="post-replies">${c.replies.map(r => {
+                  const to = str(r?.replyTo);
+                  const head = to && to !== str(r.author)
+                    ? `<b>${escapeHtml(r.author)}</b><em class="reply-to">回复</em><b>${escapeHtml(to)}:</b>`
+                    : `<b>${escapeHtml(r.author)}:</b>`;
+                  return `<div class="reply-item">${head}<span class="reply-body">${forumTextHtml(r, 'content')}</span></div>`;
+                }).join('')}</div>`
               : ''}
           </div>
         </div>`).join('')}</div>`
@@ -8233,7 +8260,7 @@ function stPostCardHtml(p) {
     <div class="c-header">
       <div class="avatar">${initial(p.author)}</div>
       <div class="user-info">
-        <div class="c-name"><button type="button" class="npc-open" data-name="${escapeHtml(p.author)}" data-mode="weibo">${escapeHtml(p.author)}</button></div>
+        <div class="c-name"><button type="button" class="npc-open" data-name="${escapeHtml(p.author)}" data-mode="weibo">${escapeHtml(p.author)}</button><span class="st-fan-lv">超话Lv.${npcLevel(p.author)}</span></div>
         <div class="c-time">${escapeHtml(timeAgo(p.createdAt))} · 来自 ${escapeHtml(weiboClient(p))}</div>
       </div>
     </div>
@@ -8272,11 +8299,11 @@ function renderSuperTopics() {
     const followed = list.filter(t => t && t.follow);
     $('#st_follow_sec').toggle(followed.length > 0);
     $('#st_follow_count').text(`${followed.length} 个`);
-    $('#st_follow_list').html(followed.map(stTopicItemHtml).join(''));
+    $('#st_follow_list').addClass('st-follow-strip').html(followed.map(stFollowChipHtml).join(''));
 
     $('#st_all_count').text(`${list.length} 个`);
     $('#st_all_list').html(list.length
-      ? list.map(stTopicItemHtml).join('')
+      ? list.map((t, i) => stTopicItemHtml(t, i)).join('')
       : '<div class="st-empty">点右上角「↻ 发现超话」，根据当前故事提取单人、CP、团体和主题超话。</div>');
     return;
   }
@@ -8288,12 +8315,13 @@ function renderSuperTopics() {
   const aid = escapeHtml(active.id);
 
   $('#st_hero')
-    .attr('class', `st-hero xhs-t-${color}`)
+    .attr('class', `st-hero st-hero-dark st-hero-k-${escapeHtml(active.kind || 'topic')}`)
     .html(`
       <div class="st-hero-top">
         <button type="button" class="st-hero-back" id="st_back_plaza" title="返回超话广场">
           <i class="fa-solid fa-arrow-left"></i>
         </button>
+        <span class="st-hero-badge">◇ 超话社区 · ${escapeHtml(stKindLabel(active.kind))}</span>
         <div class="st-hero-top-acts">
           <button type="button" class="st-hero-btn is-del" id="st_delete_topic" data-id="${aid}" title="删除此超话">
             <i class="fa-solid fa-trash-can"></i>
@@ -8304,19 +8332,25 @@ function renderSuperTopics() {
         </div>
       </div>
       <div class="st-hero-main">
-        <div class="st-hero-ava">${initial(active.name)}</div>
+        <div class="st-hero-ava xhs-t-${color}">${initial(active.name)}</div>
         <div class="st-hero-info">
           <div class="st-hero-title">
-            <b dir="auto">${escapeHtml(active.name)}超话</b>
-            <em class="st-kind-tag is-${escapeHtml(active.kind || 'topic')}">${escapeHtml(stKindLabel(active.kind))}</em>
+            <b dir="auto">${escapeHtml(active.name)}</b>
+            <em class="st-hero-diamond">超话</em>
           </div>
           <div class="st-hero-desc" dir="auto">${escapeHtml(str(active.desc) || `关于 ${active.name} 的专属超话`)}</div>
-          <div class="st-hero-meta">${allPosts.length} 帖子${active.streak ? ` · 已连续签到 ${active.streak} 天` : ''}</div>
         </div>
       </div>
-      <div class="st-hero-btns">
-        <button type="button" class="st-hero-pill st-follow-btn${active.follow ? ' is-on' : ''}" data-id="${aid}">${active.follow ? '已关注' : '+ 关注'}</button>
-        <button type="button" class="st-hero-pill st-check-btn${checked ? ' is-on' : ''}" data-id="${aid}"${checked ? ' disabled' : ''}>${checked ? '已签到' : '签到'}</button>
+      <div class="st-hero-foot">
+        <div class="st-hero-stats">
+          <span><b>${allPosts.length}</b> 帖子</span>
+          <span><b>${active.streak || 0}</b> 连签天</span>
+          <span><b>${active.follow ? '已关注' : '未关注'}</b></span>
+        </div>
+        <div class="st-hero-btns">
+          <button type="button" class="st-hero-pill st-follow-btn${active.follow ? ' is-on' : ''}" data-id="${aid}">${active.follow ? '已关注' : '+ 关注'}</button>
+          <button type="button" class="st-hero-pill st-check-btn${checked ? ' is-on' : ''}" data-id="${aid}"${checked ? ' disabled' : ''}>${checked ? '已签到' : '签到'}</button>
+        </div>
       </div>
     `);
 
