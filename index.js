@@ -56,6 +56,7 @@ let retakeLock = false;
 let lastError = null;
 let activeDM = null;
 let activeChar = null;
+let charQuote = null;
 let activeMail = null;
 let activeCrack = null;        // 正在破解哪个目标
 let activeOld = null;          // 正在看谁的旧帖
@@ -70,6 +71,7 @@ let paperViewNo = null;      // 报纸当前看的期号，null = 最新一期
 let activeBottle = null;     // 捞到还没结束的瓶子（只在内存，刷新就漂走）
 let divTab = 'tarot';        // 玄学栏目：塔罗 / 求签
 let divSpread = 1;           // 牌阵：1 单张、3 三张
+let divTarget = '';          // '' = 为自己算，否则为角色 key
 let activeFan = null;       // 正在阅读的作品 id
 const fanUI = {
   onlyFav: false,
@@ -4723,8 +4725,19 @@ function drawLot() {
   return { grade: picked.grade, tone: picked.tone, no: 1 + Math.floor(Math.random() * 100) };
 }
 // 解读要不要贴着正文：开关在设置里，默认关（通用解读）
-async function divStoryBlock() {
+async function divStoryBlock(targetChar = null) {
   const g = getConfig();
+  let s = '';
+  if (targetChar) {
+    const sheet = charSheet(targetChar, 2200);
+    s += `\n【本次代占对象 · 替 TA 算这一卦】\n${sheet}\n`;
+    try {
+      const chat = recentChat(getContext(), 8);
+      if (chat) s += `\n【TA 最近的处境】\n${chat}\n`;
+    } catch (e) { /* 忽略 */ }
+    s += `\n解读必须紧扣这位角色的性格、执念、隐藏心事与当下处境来解（用第三人称称呼 TA 或“他/她”），像占者悄悄看穿了 TA 没说出口的部分。`;
+    return s;
+  }
   if (!g.divReadStory) return '';
   try {
     const ctx = getContext();
@@ -4736,7 +4749,6 @@ async function divStoryBlock() {
     return '';
   }
 }
-
 const DIV_VOICE = `【占者的声音 · 必须遵守】
 1. 你是一位真正有分量的占者：语气沉静、克制，不谄媚、不恐吓、不卖课。
 2. 不写"大吉大利""一定会"这类廉价保证；也不写"必有大祸"这类恐吓。
@@ -4745,8 +4757,8 @@ const DIV_VOICE = `【占者的声音 · 必须遵守】
 5. 只输出解读正文，严禁动作描写、括号旁白、自我介绍、寒暄、追问。`;
 
 // 塔罗解读：牌面已由本地抽定，模型只负责解。一次 API
-async function generateTarotReading(cards, spread) {
-  const story = await divStoryBlock();
+async function generateTarotReading(cards, spread, targetChar = null) {
+  const story = await divStoryBlock(targetChar);
   const pos = SPREAD_POS[spread] || SPREAD_POS[1];
 
   const cardLines = cards.map((c, i) => {
@@ -4781,8 +4793,8 @@ ${shape}
 }
 
 // 求签：签等已由本地掷定。模型写签诗 + 解签。一次 API
-async function generateLotReading(lot) {
-  const story = await divStoryBlock();
+async function generateLotReading(lot, targetChar = null) {
+  const story = await divStoryBlock(targetChar);
 
   const prompt = `你是一座古庙里的解签人。求签的人刚摇出了一支签，签等已定，不可更改。
 ${story}
@@ -4808,7 +4820,51 @@ ${DIV_VOICE}
   if (!visibleText(poem) || !visibleText(reading)) throw new Error('解签人没有开口，再摇一次');
   return { poem, reading };
 }
+async function generateDivCharReaction(kind, res, ch) {
+  const ctx = getContext();
+  const config = effConfig();
+  const name = charName(ch);
+  const user = userName();
+  const sheet = charSheet(ch, 3400);
+  const story = recentChat(ctx, 8);
+  const isForChar = str(res.targetKey) === charKey(ch);
 
+  let divText = '';
+  if (kind === 'tarot') {
+    const pos = SPREAD_POS[res.spread] || SPREAD_POS[1];
+    const cardsDesc = (res.cards || []).map((c, i) => {
+      const t = cardOf(c.no);
+      const p = pos[i] ? pos[i].replace(/\s/g, '') : `第${i + 1}张`;
+      return `${p}：${t.name}（${c.rev ? '逆位' : '正位'}）`;
+    }).join('、');
+    divText = `【塔罗占卜结果】\n牌面：${cardsDesc}\n占者解读：${str(res.reading)}`;
+  } else {
+    divText = `【求签结果】\n第 ${res.no || 1} 签 · ${str(res.grade)}\n签诗：${str(res.poem)}\n解签：${str(res.reading)}`;
+  }
+
+  const scene = isForChar
+    ? `${user} 刚刚偷偷替你（${name}）算了一卦，现在把牌面/签文和占者的解读拿给你看。`
+    : `${user} 刚刚给自己算了一卦，现在把结果拿给你（${name}）看。`;
+
+  const prompt = `${sheet}
+${story ? `\n【你们在正文里最近经历的事】\n${story}\n` : ''}
+【当前情景】
+${scene}
+
+${divText}
+
+${IM_RULES.replace(/@USER/g, user)}
+9. 你现在看到这个结果后，用手机发 1 到 3 条短消息给 ${user}（每条一行）。
+10. 必须符合你的性格、口癖和当下你们的关系：可能吐槽、可能嘴硬、可能试探问他到底在算什么、可能顺手哄他、也可能被说中心事而沉默/反问。
+11. 严禁动作描写、括号旁白、心理描写。
+
+现在输出 ${name} 发来的消息（纯文本，每条一行，不要任何解释）：`;
+
+  const raw = await callAPI(prompt, 450, 0.9, !!config.charUseST);
+  const { lines } = cleanIM(raw, name);
+  if (!lines.length) throw new Error('对方没说话');
+  return lines.slice(0, 3);
+}
 function cardOf(no) {
   return TAROT.find(c => Number(c.no) === Number(no)) || TAROT[0];
 }
@@ -5432,14 +5488,17 @@ function charSheet(c, budget) {
 const IM_RULES = `【当前场景 · 极其重要】
 你和 @USER 正在用手机上的聊天软件发消息。这不是小说，不是旁白，是真人在打字。
 
-【输出规则 · 违反任何一条都算失败】
-1. 只输出消息文字本身。
-2. 严禁动作描写、神态描写、心理描写、环境描写。
-3. 严禁括号旁白、星号包裹的动作（例如 *皱眉*）、冒号前缀、引号包裹。
-4. 严禁替 @USER 说话，严禁描写 @USER 的反应。
-5. 像真人发消息那样口语化，可以短、可以省略、可以用语气词和标点习惯。
-6. 你只知道设定和剧情里出现过的信息，不要编造你不可能知道的事。`;
+【防 OOC 铁律 · 最高优先级】
+1. 严格忠于角色卡的性格底色、说话习惯、用词偏好与标点习惯（冷淡就简短冷淡，毒舌就带刺，克制就别强行热情）。
+2. 严禁套用“AI 甜腻客服腔”或通用恋爱模板：禁止无端使用“哈哈”“嘛”“呢”“呀”“小傻瓜”“怎么了呀”等不符合人设的语气词。
+3. 严格遵循【当前关系与剧情进度】：对 @USER 的称呼、亲疏感与态度必须与最新正文一致，不得无故瞬间熟络或突然深情。
 
+【输出规则 · 违反任何一条都算失败】
+4. 只输出消息文字本身。
+5. 严禁动作描写、神态描写、心理描写、环境描写。
+6. 严禁括号旁白、星号包裹的动作（例如 *皱眉*）、冒号前缀、引号包裹。
+7. 严禁替 @USER 说话，严禁描写 @USER 的反应。
+8. 你只知道设定和剧情里出现过的信息，不要编造你不可能知道的事。`;
 async function generateCharReply(ch, incoming, retake = false) {
   const ctx = getContext();
   const config = effConfig();
@@ -5451,9 +5510,11 @@ async function generateCharReply(ch, incoming, retake = false) {
   let left = CHAR_PROMPT_CAP - sheet.length;
 
   const histSrc = chat.messages.slice(0, -1);
-  const histAll = histSrc.slice(-CHAR_HIST_MAX).map(m => {
+    const histAll = histSrc.slice(-CHAR_HIST_MAX).map(m => {
+    if (m.who === 'sys') return `[系统提示：${m.text}]`;
     if (m.who === 'fwd') return `${user}（转发了一个帖子）：\n${fwdToText(m.snap).slice(0, 400)}`;
-    return `${m.who === 'me' ? user : name}：${m.text}`;
+    const q = m.quote ? `（引用 ${m.quote.name}：「${str(m.quote.text).slice(0, 60)}」）` : '';
+    return `${m.who === 'me' ? user : name}${q}：${m.text}`;
   });
 
   let hist = '';
@@ -5490,8 +5551,8 @@ ${fwdToText(incoming.snap)}
 · 这是网上的陌生人在议论，他们掌握的信息是残缺的，有些说法是错的。
 · 你知道真相（见上面的剧情）。你可以指出他们哪里说错了、哪里离得太近、或者根本没发现重点。
 · 你的反应要符合你的性格：可能警觉、可能不屑、可能觉得好笑、可能立刻想到后果。`
-    : `【${user} 刚刚发来】
-${incoming.text}`;
+      : `【${user} 刚刚发来】
+${incoming.quote ? `[引用了 ${incoming.quote.name} 说过的「${str(incoming.quote.text).slice(0, 120)}」]\n` : ''}${incoming.text}`;
 
   const prompt = `${sheet}
 ${persona ? `\n【${user} 的人设】\n${persona}\n` : ''}${wi ? `\n【世界观设定】\n${wi}\n` : ''}${config.customPrompt ? `\n【补充设定】\n${config.customPrompt}\n` : ''}
@@ -6804,6 +6865,24 @@ function renderCharList() {
   }).join(''));
 }
 
+function renderCharQuoteBar() {
+  const $wrap = $('#char_input').parent();
+  if (!$wrap.length) return;
+  let $bar = $('#char_quote_bar');
+  if (!charQuote) {
+    $bar.remove();
+    return;
+  }
+  if (!$bar.length) {
+    $bar = $(`<div id="char_quote_bar" class="wx-quote-bar">
+      <span class="wx-quote-bar-text"></span>
+      <button type="button" class="wx-quote-close" id="char_quote_close" title="取消引用">×</button>
+    </div>`);
+    $wrap.before($bar);
+  }
+  $bar.find('.wx-quote-bar-text').text(`回复 ${charQuote.name}：${str(charQuote.text).slice(0, 50)}`);
+}
+
 function renderCharChat(pending = false) {
   const ch = findCharByKey(activeChar);
   if (!ch) { showCharList(); return; }
@@ -6817,14 +6896,34 @@ function renderCharChat(pending = false) {
   const lastIdx = chat.messages.length - 1;
 
   const body = chat.messages.map((m, i) => {
-    if (m.who === 'fwd') {
-      return `<div class="dm-msg mine"><div class="dm-bubble has-fwd">${fwdCardHtml(m.snap)}</div></div>`;
+    if (m.who === 'sys') {
+      const reedit = m.canReedit && str(m.recalledText)
+        ? ` <button type="button" class="wx-reedit-btn" data-idx="${i}">重新编辑</button>`
+        : '';
+      return `<div class="wx-sys-tip"><span>${escapeHtml(m.text)}</span>${reedit}</div>`;
     }
-    const retake = (!pending && m.who === 'them' && i === lastIdx)
-      ? `<div class="msg-tools"><span class="retake-btn"><i class="fa-solid fa-rotate-right"></i> 重新生成</span></div>`
+    if (m.who === 'fwd') {
+      return `<div class="dm-msg mine">
+        <div class="dm-msg-col">
+          <div class="dm-bubble has-fwd">${fwdCardHtml(m.snap)}</div>
+          <div class="msg-tools"><button type="button" class="wx-act-btn wx-recall-btn" data-idx="${i}">撤回</button></div>
+        </div>
+      </div>`;
+    }
+    const quoteHtml = m.quote && str(m.quote.text)
+      ? `<div class="wx-msg-quote"><b>${escapeHtml(m.quote.name)}：</b><span>${escapeHtml(str(m.quote.text).slice(0, 60))}</span></div>`
       : '';
+    const tools = [];
+    tools.push(`<button type="button" class="wx-act-btn wx-quote-btn" data-idx="${i}">引用</button>`);
+    if (m.who === 'me') {
+      tools.push(`<button type="button" class="wx-act-btn wx-recall-btn" data-idx="${i}">撤回</button>`);
+    }
+    if (!pending && m.who === 'them' && i === lastIdx) {
+      tools.push(`<span class="retake-btn"><i class="fa-solid fa-rotate-right"></i> 重新生成</span>`);
+    }
+    const toolsHtml = tools.length ? `<div class="msg-tools">${tools.join('')}</div>` : '';
     return `<div class="dm-msg ${m.who === 'me' ? 'mine' : 'theirs'}">
-      <div class="dm-msg-col"><div class="dm-bubble">${escapeHtml(m.text)}</div>${retake}</div>
+      <div class="dm-msg-col"><div class="dm-bubble">${escapeHtml(m.text)}</div>${quoteHtml}${toolsHtml}</div>
     </div>`;
   }).join('');
 
@@ -6841,12 +6940,14 @@ function renderCharChat(pending = false) {
     : '';
 
   $('#char_messages').html(empty + body + typing);
+  renderCharQuoteBar();
   const el = document.getElementById('char_messages');
   if (el) el.scrollTop = el.scrollHeight;
 }
 
 function showCharList() {
   activeChar = null;
+  charQuote = null;
   $('#char_chat_view').hide();
   $('#char_list_view').css('display', 'flex');
   renderCharList();
@@ -6860,6 +6961,7 @@ function openChar(key) {
     listScroll.char = $('#char_list').scrollTop() || 0;
   }
   activeChar = charKey(ch);
+  charQuote = null;
   const chat = getChat(activeChar);
   let had = false;
   chat.messages.forEach(m => { if (m.unread) { delete m.unread; had = true; } });
@@ -7314,7 +7416,7 @@ async function sendToChar(key, incoming) {
   const chat = getChat(key);
   chat.messages.push(incoming.type === 'fwd'
     ? { who: 'fwd', snap: incoming.snap, threadId: incoming.threadId || null, at: Date.now() }
-    : { who: 'me', text: incoming.text, at: Date.now() });
+    : { who: 'me', text: incoming.text, ...(incoming.quote ? { quote: incoming.quote } : {}), at: Date.now() });
   saveAll();
 
   imBusy = true;
@@ -7368,7 +7470,7 @@ async function retakeChar() {
 
     incoming = trigger.who === 'fwd'
       ? { type: 'fwd', snap: trigger.snap, threadId: trigger.threadId }
-      : { type: 'text', text: trigger.text };
+      : { type: 'text', text: trigger.text, ...(trigger.quote ? { quote: trigger.quote } : {}) };
 
     imBusy = true;
   } finally {
@@ -8791,6 +8893,59 @@ function flipSoon() {
   });
 }
 
+function divTargetBarHtml() {
+  const chars = getChars();
+  if (!chars.length) return '';
+  if (divTarget && !findCharByKey(divTarget)) divTarget = '';
+  const btns = [
+    `<button type="button" class="div-target-btn${!divTarget ? ' active' : ''}" data-key="">为自己算</button>`,
+    ...chars.map(c => {
+      const k = charKey(c);
+      return `<button type="button" class="div-target-btn${divTarget === k ? ' active' : ''}" data-key="${escapeHtml(k)}">替 ${escapeHtml(charName(c))} 算</button>`;
+    }),
+  ];
+  return `<div id="div_target_bar" class="div-target-bar">${btns.join('')}</div>`;
+}
+
+function divReactionHtml(kind, res) {
+  const chars = getChars();
+  if (!chars.length || !res || !visibleText(res.reading)) return '';
+
+  const waiting = busy && busyLabel === `看卦:${kind}`;
+  if (waiting) {
+    return `<div class="div-react-box"><div class="div-think"><i class="fa-solid fa-spinner fa-spin"></i> 对方正在看这卦…</div></div>`;
+  }
+
+  const r = res.reaction;
+  if (r && Array.isArray(r.lines) && r.lines.length) {
+    const ch = findCharByKey(r.key) || chars[0];
+    const name = str(r.name) || charName(ch);
+    const key = ch ? charKey(ch) : str(r.key);
+    const bubbles = r.lines.map(line => `<div class="div-react-bubble">${escapeHtml(line)}</div>`).join('');
+    return `
+      <div class="div-react-box">
+        <div class="div-react-head">
+          ${ch ? faceHtml(ch) : ''}
+          <div class="div-react-who">
+            <b>${escapeHtml(name)}</b>
+            <span>${str(res.targetKey) === key ? '看到你替 TA 算的这一卦' : '看了你的占卜结果'}</span>
+          </div>
+          <button type="button" class="div-react-retry" data-kind="${kind}" data-key="${escapeHtml(key)}">换个反应</button>
+        </div>
+        <div class="div-react-bubbles">${bubbles}</div>
+        <button type="button" class="div-goto-chat" data-kind="${kind}" data-key="${escapeHtml(key)}">去私聊接着说 →</button>
+      </div>`;
+  }
+
+  const pickChars = res.targetKey && findCharByKey(res.targetKey)
+    ? [findCharByKey(res.targetKey)]
+    : chars;
+  const btns = pickChars.map(c =>
+    `<button type="button" class="div-react-btn" data-kind="${kind}" data-key="${escapeHtml(charKey(c))}">让 ${escapeHtml(charName(c))} 看看这卦</button>`
+  ).join('');
+  return `<div class="div-react-actions">${btns}</div>`;
+}
+
 // 玄学渲染：牌面和签都从存档读，解读没回来就是等待态
 function renderDivination(pending = false) {
   if (!$('#forum_divination_view').length) return;
@@ -8800,13 +8955,16 @@ function renderDivination(pending = false) {
   $('#div_tarot_pane').css('display', divTab === 'tarot' ? 'block' : 'none');
   $('#div_lot_pane').css('display', divTab === 'lot' ? 'block' : 'none');
 
+  $('#div_target_bar').remove();
+  const barHtml = divTargetBarHtml();
+  if (barHtml) $('#forum_divination_view .div-tabs').after(barHtml);
+
   $('#forum_panel .div-spread').removeClass('active');
   $(`#forum_panel .div-spread[data-spread="${divSpread}"]`).addClass('active');
 
-  // pending 是刚点下去那一下，busyLabel 管住中途切 tab 又切回来
   const waitTarot = (pending && divTab === 'tarot') || (busy && busyLabel === '抽牌');
   const waitLot = (pending && divTab === 'lot') || (busy && busyLabel === '摇签');
-  const lock = waitTarot || waitLot;
+  const lock = waitTarot || waitLot || (busy && String(busyLabel).startsWith('看卦:'));
   const think = `<div class="div-think"><i class="fa-solid fa-spinner fa-spin"></i> 占者正在看…</div>`;
 
   const d = getData();
@@ -8827,7 +8985,12 @@ function renderDivination(pending = false) {
     .prop('disabled', lock)
     .find('span').text(waitTarot ? '洗 牌 中…' : (cards.length ? '重 抽 一 次' : '洗 牌 抽 牌'));
 
-  $('#div_tarot_reading').html(waitTarot ? think : escapeHtml(str(tr?.reading)));
+  const trTag = tr?.targetName ? `<div class="div-for-tag">为「${escapeHtml(tr.targetName)}」所占</div>` : '';
+  $('#div_tarot_reading').html(waitTarot ? think : (visibleText(tr?.reading) ? trTag + escapeHtml(str(tr.reading)) : ''));
+  $('#div_tarot_react').remove();
+  if (!waitTarot && visibleText(tr?.reading)) {
+    $('#div_tarot_reading').after(`<div id="div_tarot_react">${divReactionHtml('tarot', tr)}</div>`);
+  }
 
   // ---- 求签 ----
   const lot = d.div?.lot;
@@ -8845,22 +9008,30 @@ function renderDivination(pending = false) {
     .prop('disabled', lock)
     .find('span').text(waitLot ? '摇 签 中…' : (lot ? '再 摇 一 次' : '摇 签'));
 
-  $('#div_lot_reading').html(waitLot ? think : escapeHtml(str(lot?.reading)));
+  const lotTag = lot?.targetName ? `<div class="div-for-tag">为「${escapeHtml(lot.targetName)}」所求</div>` : '';
+  $('#div_lot_reading').html(waitLot ? think : (visibleText(lot?.reading) ? lotTag + escapeHtml(str(lot.reading)) : ''));
+  $('#div_lot_react').remove();
+  if (!waitLot && visibleText(lot?.reading)) {
+    $('#div_lot_reading').after(`<div id="div_lot_react">${divReactionHtml('lot', lot)}</div>`);
+  }
 }
+
 // 抽牌：本地定牌面，模型只解读
 function actTarot() {
   const spread = divSpread === 3 ? 3 : 1;
   const cards = drawTarot(spread);
+  const targetChar = divTarget ? findCharByKey(divTarget) : null;
+  const targetKey = targetChar ? charKey(targetChar) : '';
+  const targetName = targetChar ? charName(targetChar) : '';
 
-  // 先把牌盖着摆上，再去要解读
   const d0 = getData();
-  d0.div.tarot = { cards, spread, reading: '', at: Date.now() };
+  d0.div.tarot = { cards, spread, reading: '', targetKey, targetName, reaction: null, syncedToChat: false, at: Date.now() };
   renderDivination(true);
 
   return run('抽牌', async (data) => {
-    const reading = await generateTarotReading(cards, spread);
+    const reading = await generateTarotReading(cards, spread, targetChar);
     const d = data();
-    d.div.tarot = { cards, spread, reading, at: Date.now() };
+    d.div.tarot = { cards, spread, reading, targetKey, targetName, reaction: null, syncedToChat: false, at: Date.now() };
     bumpNetworkIssue();
     saveAll();
     notify('success', spread === 3 ? '三张牌已摊开' : '今日的牌已摊开');
@@ -8870,18 +9041,40 @@ function actTarot() {
 // 摇签：本地定签等，模型写签诗和解签
 function actLot() {
   const lot = drawLot();
+  const targetChar = divTarget ? findCharByKey(divTarget) : null;
+  const targetKey = targetChar ? charKey(targetChar) : '';
+  const targetName = targetChar ? charName(targetChar) : '';
 
   const d0 = getData();
-  d0.div.lot = { ...lot, poem: '', reading: '', at: Date.now() };
+  d0.div.lot = { ...lot, poem: '', reading: '', targetKey, targetName, reaction: null, syncedToChat: false, at: Date.now() };
   renderDivination(true);
 
   return run('摇签', async (data) => {
-    const { poem, reading } = await generateLotReading(lot);
+    const { poem, reading } = await generateLotReading(lot, targetChar);
     const d = data();
-    d.div.lot = { ...lot, poem, reading, at: Date.now() };
+    d.div.lot = { ...lot, poem, reading, targetKey, targetName, reaction: null, syncedToChat: false, at: Date.now() };
     bumpNetworkIssue();
     saveAll();
     notify('success', `第 ${lot.no} 签 · ${lot.grade}`);
+  });
+}
+
+function actDivReact(kind, key) {
+  const ch = findCharByKey(key);
+  if (!ch) { notify('warning', '找不到这个角色'); return; }
+  const d0 = getData();
+  const res0 = kind === 'tarot' ? d0.div?.tarot : d0.div?.lot;
+  if (!res0 || !visibleText(res0.reading)) return;
+
+  return run(`看卦:${kind}`, async (data) => {
+    const lines = await generateDivCharReaction(kind, res0, ch);
+    const d = data();
+    const res = kind === 'tarot' ? d.div?.tarot : d.div?.lot;
+    if (!res) return;
+    res.reaction = { key: charKey(ch), name: charName(ch), lines };
+    res.syncedToChat = false;
+    saveAll();
+    renderDivination();
   });
 }
 
@@ -9019,8 +9212,8 @@ function switchNetworkModule(name, returnTo = 'cover', skipAuto = false) {
       } else if (module === 'supertopic') {
     renderSuperTopics();
   } else if (module === 'communication') {
-    communicationReturn = returnTo === 'community'
-      ? 'community'
+        communicationReturn = ['community', 'divination'].includes(returnTo)
+      ? returnTo
       : 'cover';
     switchMsgTab(msgTab, skipAuto);
     renderBadge();
@@ -9961,6 +10154,43 @@ function bindEvents() {
     await p;
     renderDivination();
   });
+    $(document).on('click', '#forum_panel .div-target-btn', function () {
+    if (busy) return;
+    divTarget = str($(this).attr('data-key'));
+    renderDivination();
+  });
+
+  $(document).on('click', '#forum_panel .div-react-btn, #forum_panel .div-react-retry', async function () {
+    if (blockedNow()) return;
+    const kind = str($(this).attr('data-kind')) === 'lot' ? 'lot' : 'tarot';
+    const key = str($(this).attr('data-key'));
+    await actDivReact(kind, key);
+    renderDivination();
+  });
+
+  $(document).on('click', '#forum_panel .div-goto-chat', function () {
+    const kind = str($(this).attr('data-kind')) === 'lot' ? 'lot' : 'tarot';
+    const key = str($(this).attr('data-key'));
+    const ch = findCharByKey(key);
+    if (!ch) { notify('warning', '找不到这个角色'); return; }
+    const d = getData();
+    const res = kind === 'tarot' ? d.div?.tarot : d.div?.lot;
+    if (res && res.reaction && !res.syncedToChat) {
+      const chat = getChat(charKey(ch));
+      const summary = kind === 'tarot'
+        ? `我刚刚${res.targetName ? `替${res.targetName}` : '给自己'}抽了塔罗牌：${(res.cards || []).map(c => `${cardOf(c.no).name}${c.rev ? '（逆位）' : ''}`).join('、')}`
+        : `我刚刚${res.targetName ? `替${res.targetName}` : '给自己'}求了一支签：第 ${res.no || 1} 签（${res.grade}）`;
+      chat.messages.push({ who: 'me', text: summary, at: Date.now() });
+      (res.reaction.lines || []).forEach(line => {
+        chat.messages.push({ who: 'them', text: line, at: Date.now() });
+      });
+      res.syncedToChat = true;
+      saveAll();
+    }
+    msgTab = 'char';
+    switchNetworkModule('communication', 'divination', true);
+    openChar(charKey(ch));
+  });
 
   /* ---------- 消息面板 ---------- */
     $(document).on('click', '#forum_open_msg', () => {
@@ -9986,17 +10216,63 @@ function bindEvents() {
     renderCharList();
     renderBadge();
   });
-  $(document).on('click', '#char_send', function () {
+   $(document).on('click', '#char_send', function () {
     if (blockedNow()) return;
     if (!activeChar || !findCharByKey(activeChar)) { notify('warning', '找不到这个角色'); return; }
     const $input = $('#char_input');
     const text = str($input.val());
     if (!text) return;
+    const quote = charQuote ? { name: charQuote.name, text: charQuote.text } : null;
+    charQuote = null;
     $input.val('');
-    sendToChar(activeChar, { type: 'text', text });
+    sendToChar(activeChar, { type: 'text', text, ...(quote ? { quote } : {}) });
   });
   $(document).on('keydown', '#char_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#char_send').trigger('click'); } });
   $(document).on('click', '#forum_panel .retake-btn', () => retakeChar());
+
+  $(document).on('click', '#char_quote_close', () => {
+    charQuote = null;
+    renderCharQuoteBar();
+  });
+
+  $(document).on('click', '#forum_panel .wx-quote-btn', function () {
+    const idx = parseInt($(this).attr('data-idx'), 10);
+    const ch = findCharByKey(activeChar);
+    const chat = activeChar ? getChat(activeChar) : null;
+    const m = chat && Number.isFinite(idx) ? chat.messages[idx] : null;
+    if (!ch || !m || !str(m.text)) return;
+    charQuote = {
+      name: m.who === 'me' ? userName() : charName(ch),
+      text: str(m.text).slice(0, 120),
+    };
+    renderCharQuoteBar();
+    $('#char_input').trigger('focus');
+  });
+
+  $(document).on('click', '#forum_panel .wx-recall-btn', function () {
+    if (anyBusy()) { notify('info', '等对方回复完再撤回'); return; }
+    const idx = parseInt($(this).attr('data-idx'), 10);
+    const chat = activeChar ? getChat(activeChar) : null;
+    const m = chat && Number.isFinite(idx) ? chat.messages[idx] : null;
+    if (!m || m.who === 'sys') return;
+    chat.messages[idx] = {
+      who: 'sys',
+      text: '你撤回了一条消息',
+      ...(m.who === 'me' && str(m.text) ? { recalledText: m.text, canReedit: true } : {}),
+      at: m.at || Date.now(),
+    };
+    saveAll();
+    renderCharChat();
+  });
+
+  $(document).on('click', '#forum_panel .wx-reedit-btn', function () {
+    const idx = parseInt($(this).attr('data-idx'), 10);
+    const chat = activeChar ? getChat(activeChar) : null;
+    const m = chat && Number.isFinite(idx) ? chat.messages[idx] : null;
+    if (!m || !str(m.recalledText)) return;
+    $('#char_input').val(m.recalledText).trigger('focus');
+  });
+  
 
   /* ---------- 陌生网友私信 ---------- */
   $(document).on('click', '#forum_fetch_dm', async function () {
@@ -10667,6 +10943,7 @@ function bindChatChange() {
         currentTag = null; currentEvent = null; currentFilter = 'all';
         stirOpenId = null; stirDraft = ''; stirAs = '';
         activeDM = null; activeChar = null; activeMail = null;
+        charQuote = null;
         activeCrack = null; activeOld = null;
             resetFanView();
               resetStView();
@@ -10697,6 +10974,7 @@ function bindChatChange() {
         paperViewNo = null;
         divTab = 'tarot';
         divSpread = 1;
+                divTarget = '';
 
         activeBottle = null;
         renderBottleChat();
