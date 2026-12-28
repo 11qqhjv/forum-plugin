@@ -287,82 +287,85 @@
       </div>
     </div>
   </div>
-    <!-- ==================== 超话 ==================== -->
-  <div id="forum_supertopic_view" class="network-view" style="display: none;">
-    <!-- 第一层：超话广场 -->
-    <div id="st_plaza_view" class="st-pane">
-      <div class="network-page-head">
-        <button type="button" class="network-home" title="返回目录" aria-label="返回目录">
-          <i class="fa-solid fa-arrow-left"></i>
-        </button>
-        <h2>超话</h2>
-        <button type="button" class="st-head-btn" id="st_discover" title="从正文和角色卡提取超话">
-          ↻ 发现超话
-        </button>
-      </div>
+    <!-- ==================== 同好站 ==================== -->
+<div id="forum_supertopic_view" class="network-view hz-shell" style="display:none;">
+  <div id="st_plaza_view" class="st-pane">
+    <header class="network-page-head hz-page-head">
+      <button type="button" class="network-home" aria-label="返回目录">←</button>
+      <h2>同好站</h2>
+      <button type="button" class="hz-btn hz-end" id="st_discover">从剧情找圈</button>
+    </header>
 
-      <div class="st-scroll" id="st_plaza_scroll">
-        <div class="st-status" id="st_status" style="display: none;"></div>
-        <div class="st-error" id="st_error" style="display: none;"></div>
-
-        <div class="st-plaza-bar">
-          <span class="st-plaza-tip">按正文与角色卡自动建圈，点进去独立刷贴</span>
-          <button type="button" class="st-mini-btn" id="st_add_toggle">+ 建超话</button>
+    <div class="hz-scroll" id="st_plaza_scroll">
+      <div class="hz-inner">
+        <div class="hz-intro">
+          <small>06 / FAN CLUBS</small>
+          <h3>有人也在意这一幕。</h3>
+          <p>给喜欢的人、关系和细节留个地方。</p>
+          <button type="button" class="hz-btn" id="st_add_toggle"
+                  aria-expanded="false" aria-controls="st_add_box">＋ 自己建圈</button>
         </div>
 
-        <div class="st-add-box" id="st_add_box" style="display: none;">
-          <input type="text" id="st_add_name" class="st-input" maxlength="20" placeholder="超话名（不用加“超话”二字）">
-          <div class="st-add-row">
-            <select id="st_add_kind" class="st-input">
+        <form class="hz-form" id="st_add_box" style="display:none;">
+          <label>圈名 <input id="st_add_name" maxlength="20" required></label>
+          <label>分类
+            <select id="st_add_kind">
               <option value="person">单人</option>
               <option value="cp">CP</option>
               <option value="group">团体</option>
               <option value="topic">主题</option>
             </select>
-            <input type="text" id="st_add_focus" class="st-input" maxlength="40" placeholder="关联人物或关键词（选填）">
-          </div>
-          <input type="text" id="st_add_desc" class="st-input" maxlength="60" placeholder="一句话简介（选填）">
-          <div class="st-add-btns">
-            <button type="button" class="st-mini-btn" id="st_add_cancel">取消</button>
-            <button type="button" class="st-mini-btn is-primary" id="st_add_save">创建</button>
-          </div>
-        </div>
+          </label>
+          <label>聚焦对象（选填） <input id="st_add_focus" maxlength="40"></label>
+          <label>一句话介绍（选填） <input id="st_add_desc" maxlength="60"></label>
+          <button type="submit" class="hz-btn hz-primary">创建并关注</button>
+        </form>
 
-        <section class="st-section" id="st_follow_sec" style="display: none;">
-          <div class="st-sec-head">
-            <span>我关注的超话</span>
-            <span id="st_follow_count">0</span>
-          </div>
-          <div id="st_follow_list"></div>
-        </section>
+        <div id="st_status" class="hz-status" role="status" style="display:none;"></div>
+        <div id="st_error" class="hz-error" role="alert" style="display:none;"></div>
 
-        <section class="st-section">
-          <div class="st-sec-head">
-            <span>超话广场</span>
-            <span id="st_all_count">0 个</span>
-          </div>
-          <div id="st_all_list">
-            <div class="st-empty">点右上角「↻ 发现超话」，根据当前故事提取单人、CP、团体和主题超话。</div>
-          </div>
-        </section>
+        <nav class="hz-tabs" id="hz_filters" aria-label="圈子分类"></nav>
+        <div class="hz-grid" id="st_all_list"></div>
+        <p class="hz-note">自己建圈不调用模型；「从剧情找圈」会把近期正文、角色卡与相关设定发送给当前模型。</p>
       </div>
     </div>
+  </div>
 
-    <!-- 第二层：单个超话主页 -->
-    <div id="st_detail_view" class="st-pane" style="display: none;">
-      <div class="st-hero" id="st_hero"></div>
-      <div class="st-detail-tabs">
-        <div class="st-detail-tab active" data-tab="all">最新</div>
-        <div class="st-detail-tab" data-tab="hot">精华</div>
-        <span class="st-detail-count" id="st_detail_count">0 条帖子</span>
-      </div>
-      <div class="st-scroll" id="st_detail_scroll">
-        <div class="st-status" id="st_post_status" style="display: none;"></div>
-        <div class="st-error" id="st_post_error" style="display: none;"></div>
+  <div id="st_detail_view" class="st-pane" style="display:none;">
+    <header class="network-page-head hz-page-head">
+      <button type="button" class="network-home" id="st_back_plaza"
+              aria-label="返回同好站">←</button>
+      <h2>圈内</h2>
+      <button type="button" class="hz-btn hz-end" id="hz_delete_topic">删除圈子</button>
+    </header>
+
+    <div class="hz-scroll" id="st_detail_scroll">
+      <div class="hz-inner">
+        <div id="st_hero"></div>
+        <div id="st_post_status" class="hz-status" role="status" style="display:none;"></div>
+        <div id="st_post_error" class="hz-error" role="alert" style="display:none;"></div>
+
+        <div class="hz-control">
+          <span>今天想看什么？</span>
+          <div class="hz-tabs" id="hz_modes" aria-label="新帖方向"></div>
+          <button type="button" class="hz-btn hz-primary" id="st_refresh_posts">翻几条新帖</button>
+        </div>
+
+        <details class="hz-compose">
+          <summary>＋ 我也留一句 <small>不调用模型</small></summary>
+          <form id="hz_post_form">
+            <label for="hz_post_text">想说的话</label>
+            <textarea id="hz_post_text" rows="3" maxlength="500" required></textarea>
+            <button type="submit" class="hz-btn hz-primary">发到圈内</button>
+          </form>
+        </details>
+
+        <nav class="hz-tabs" id="hz_post_tabs" aria-label="帖子筛选"></nav>
         <div id="st_post_list"></div>
       </div>
     </div>
   </div>
+</div>
 
   <!-- ==================== 主界面 ==================== -->
   <div id="forum_main_view" class="forum-main-view">

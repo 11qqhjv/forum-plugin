@@ -88,7 +88,8 @@ const ST_KINDS = {
 const stUI = {
   activeId: null,
   tab: 'all',
-  busy: false,
+  filter: 'all',
+  mode: 'daily',
   status: '',
   error: '',
 };
@@ -102,6 +103,21 @@ let stGenerating = false;     // 正文那边正在生成，插件要让路
 let stGenAt = 0;              // 正文开始生成的时间，用来解卡
 let autoQueue = [];           // 等正文生成结束后要跑的自动任务
 let autoRunning = false;
+let autoDrainTimer = null;
+let chatRevision = 0;
+
+function scheduleAutoDrain(delay = 200) {
+  if (!autoQueue.length || autoDrainTimer !== null) return;
+  autoDrainTimer = setTimeout(() => {
+    autoDrainTimer = null;
+    if (canAutoRun()) void drainAutoQueue();
+  }, delay);
+}
+
+function setImBusy(on) {
+  imBusy = on;
+  if (!on) scheduleAutoDrain();
+}
 let lastTurnId = -1;          // 上次计数的消息下标，防重复
 let turnArmed = false;   
 let normalizeNeeded = true;
@@ -8246,241 +8262,161 @@ function bindFanEvents() {
 }
 /* ============================== 超话 · 独立板块 ============================== */
 
+const HZ_MODES = {
+  daily: ['看日常', '写粉丝今天会随手发的小事：补档、回看、入坑、旧梗或轻松吐槽。'],
+  detail: ['扒细节', '围绕一个物件、一句话、一个动作或一个已知细节提出不同读法。没有素材就提问题，不冒充已知事实。'],
+  whatif: ['开脑洞', '写明确标为假设的平行世界、如果题、短梗或接龙；不要把脑洞写成真实剧情。'],
+};
+
 function resetStView() {
-  stUI.activeId = null;
-  stUI.tab = 'all';
-  stUI.busy = false;
-  stUI.status = '';
-  stUI.error = '';
+  Object.assign(stUI, {
+    activeId: null, tab: 'all', filter: 'all', mode: 'daily', status: '', error: '',
+  });
   $('#st_plaza_scroll, #st_detail_scroll').scrollTop(0);
+  $('#st_add_box').hide();
+  $('#st_add_toggle').attr('aria-expanded', 'false');
+  $('#st_add_box input, #hz_post_text').val('');
 }
 
 function findSuperTopic(id) {
   if (!id) return null;
-  const key = String(id);
-  return getData().supertopics.list.find(t => t && String(t.id) === key) || null;
-}
-
-function stKindLabel(kind) {
-  return ST_KINDS[kind] || '主题';
+  return getData().supertopics.list.find(t => t && String(t.id) === String(id)) || null;
 }
 
 function stPostsOf(topicId, data = getData()) {
-  const key = String(topicId);
-  return (data.supertopics.posts || []).filter(p => p && String(p.topicId) === key);
+  return data.supertopics.posts.filter(p => p && String(p.topicId) === String(topicId));
 }
 
 function normalizeStName(raw) {
-  return str(raw)
-    .replace(/^#+|#+$/g, '')
-    .replace(/超话$/g, '')
-    .trim()
-    .slice(0, 20);
+  return str(raw).replace(/^#+|#+$/g, '').replace(/超话$/, '').trim().slice(0, 20);
 }
 
-function stColorClass(topic) {
-  const idx = fnHash('st:' + (topic?.name || topic?.id)) % 7;
-  return XHS_THEMES[idx] || 'peach';
+function stKindLabel(kind) {
+  return Object.prototype.hasOwnProperty.call(ST_KINDS, kind) ? ST_KINDS[kind] : '主题';
 }
 
-function stFollowChipHtml(t) {
-  const checked = t.lastCheck === weiboTodayKey();
-  const color = stColorClass(t);
-  const id = escapeHtml(t.id);
-  return `<div class="st-fchip">
-    <button type="button" class="st-item-open st-fchip-open" data-id="${id}">
-      <span class="st-fchip-ava xhs-t-${color}">${initial(t.name)}</span>
-      <span class="st-fchip-name" dir="auto">${escapeHtml(t.name)}</span>
-    </button>
-    <button type="button" class="st-mini-btn st-check-btn st-fchip-sign${checked ? ' is-on' : ''}" data-id="${id}"${checked ? ' disabled' : ''}>${checked ? '已签' : '签到'}</button>
-  </div>`;
+function hzTabs(values, selected) {
+  return Object.entries(values).map(([key, label]) =>
+    `<button type="button" class="hz-btn" data-key="${escapeHtml(key)}"
+      aria-pressed="${key === selected}">${escapeHtml(label)}</button>`
+  ).join('');
 }
 
-function stTopicItemHtml(t, idx = -1) {
-  const d = getData();
-  const count = stPostsOf(t.id, d).length;
-  const checked = t.lastCheck === weiboTodayKey();
-  const kind = stKindLabel(t.kind);
-  const color = stColorClass(t);
-  const id = escapeHtml(t.id);
-  const rankHtml = idx >= 0
-    ? `<span class="st-rank${idx < 3 ? ` is-top${idx + 1}` : ''}">${idx + 1}</span>`
-    : '';
-
-  return `<div class="st-item" data-id="${id}">
-    <button type="button" class="st-item-open" data-id="${id}">
-      ${rankHtml}
-      <span class="st-item-ava xhs-t-${color}">${initial(t.name)}</span>
-      <span class="st-item-body">
-        <span class="st-item-top">
-          <b dir="auto">${escapeHtml(t.name)}</b>
-          <em class="st-kind-tag is-${escapeHtml(t.kind || 'topic')}">${escapeHtml(kind)}</em>
-        </span>
-        <span class="st-item-desc" dir="auto">${escapeHtml(str(t.desc) || `聊聊关于${t.name}的一切`)}</span>
-        <span class="st-item-meta">${count} 帖${t.follow ? (t.streak ? ` · 连签 ${t.streak} 天` : ' · 已关注') : ''}</span>
-      </span>
-    </button>
-    <div class="st-item-acts">
-      ${t.follow
-        ? `<button type="button" class="st-mini-btn st-check-btn${checked ? ' is-on' : ''}" data-id="${id}"${checked ? ' disabled' : ''}>${checked ? '已签' : '签到'}</button>`
-        : `<button type="button" class="st-mini-btn st-follow-btn" data-id="${id}">+ 关注</button>`}
-    </div>
-  </div>`;
-}
-
-function stPostCardHtml(p) {
+function hzPostHtml(p, open) {
   const id = escapeHtml(p.id);
-  const posts = Array.isArray(p.posts) ? p.posts : [];
-  const commentCount = posts.length + posts.reduce((n, r) => n + (r.replies || []).length, 0);
-  const commentsHtml = posts.length
-    ? `<div class="c-posts">${posts.map((c, i) => `
-        <div class="post-item">
-          <div class="post-avatar">${initial(c.author)}</div>
-          <div class="post-body">
-            <div class="post-author">
-              <button type="button" class="npc-open" data-name="${escapeHtml(c.author)}" data-mode="weibo">${escapeHtml(c.author)}</button>
-            </div>
-            <div class="post-text">${forumTextHtml(c, 'content')}</div>
-            ${(c.replies || []).length
-              ? `<div class="post-replies">${c.replies.map(r => {
-                  const to = str(r?.replyTo);
-                  const head = to && to !== str(r.author)
-                    ? `<b>${escapeHtml(r.author)}</b><em class="reply-to">回复</em><b>${escapeHtml(to)}:</b>`
-                    : `<b>${escapeHtml(r.author)}:</b>`;
-                  return `<div class="reply-item">${head}<span class="reply-body">${forumTextHtml(r, 'content')}</span></div>`;
-                }).join('')}</div>`
-              : ''}
-          </div>
-        </div>`).join('')}</div>`
-    : '';
-
-  return `<article class="thread-card card-weibo st-post-card" data-id="${id}">
-    <div class="card-actions">
-      <i class="fa-solid fa-trash-can st-post-del" data-id="${id}" title="删除"></i>
-      <i class="${p.isEssence ? 'fa-solid fa-award active' : 'fa-solid fa-award'} st-post-ess" data-id="${id}" title="${p.isEssence ? '取消精华' : '设为精华'}"></i>
+  const comments = (Array.isArray(p.posts) ? p.posts : []).filter(Boolean);
+  return `<article class="hz-post">
+    <div class="hz-meta">
+      <b dir="auto">${escapeHtml(p.author || '未署名')}</b>
+      · ${escapeHtml(timeAgo(p.createdAt))}
+      ${p.isUserClubPost ? ' · 我写的' : ''}
+      ${p.isEssence ? ' · ◆ 精选' : ''}
     </div>
-    <div class="c-header">
-      <div class="avatar">${initial(p.author)}</div>
-      <div class="user-info">
-        <div class="c-name"><button type="button" class="npc-open" data-name="${escapeHtml(p.author)}" data-mode="weibo">${escapeHtml(p.author)}</button><span class="st-fan-lv">超话Lv.${npcLevel(p.author)}</span></div>
-        <div class="c-time">${escapeHtml(timeAgo(p.createdAt))} · 来自 ${escapeHtml(weiboClient(p))}</div>
-      </div>
+    ${str(p.title) ? `<h3>${forumTextHtml(p, 'title', 'title')}</h3>` : ''}
+    <div>${forumTextHtml(p, 'content')}</div>
+    <div class="hz-post-actions">
+      <button type="button" class="hz-btn hz-like" data-id="${id}"
+        aria-pressed="${!!p.isLiked}">♡ ${Math.max(0, Number(p.likes) || 0)}</button>
+      <button type="button" class="hz-btn hz-pick" data-id="${id}"
+        aria-pressed="${!!p.isEssence}">${p.isEssence ? '取消精选' : '加到精选'}</button>
+      <button type="button" class="hz-btn hz-del" data-id="${id}">删除</button>
     </div>
-    ${p.isEssence ? `<div class="c-marks"><span class="c-chip st-chip-ess">精华</span></div>` : ''}
-    ${str(p.title) ? `<div class="c-title">${forumTextHtml(p, 'title', 'title')}</div>` : ''}
-    ${str(p.content) ? `<div class="c-content">${forumTextHtml(p, 'content')}</div>` : ''}
-    ${(p.tags || []).length ? `<div class="c-tags">${p.tags.map(tag => `<span class="c-tag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
-    <div class="action-bar">
-      <span class="act-static"><i class="fa-solid fa-comment"></i> ${commentCount}</span>
-      <span class="like-btn st-post-like${p.isLiked ? ' liked' : ''}" data-id="${id}">
-        <i class="${p.isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i> ${Number(p.likes) || 0}
-      </span>
-    </div>
-    ${commentsHtml}
+    ${comments.length ? `<details data-hz-comments="${id}"${open ? ' open' : ''}>
+      <summary>展开讨论（${comments.length}）</summary>
+      ${comments.map(c => `<div class="hz-comment">
+        <b dir="auto">${escapeHtml(c.author || '匿名')}</b>
+        ${forumTextHtml(c, 'content')}
+        ${(Array.isArray(c.replies) ? c.replies : []).filter(Boolean).map(r =>
+          `<div class="hz-reply">
+            <b dir="auto">${escapeHtml(r.author || '匿名')}</b>
+            ${r.replyTo ? `<small> 回复 ${escapeHtml(r.replyTo)}</small>` : ''}
+            ${forumTextHtml(r, 'content')}
+          </div>`
+        ).join('')}
+      </div>`).join('')}
+    </details>` : ''}
   </article>`;
 }
 
 function renderSuperTopics() {
   if (!$('#forum_supertopic_view').length) return;
   const d = getData();
-  const list = d.supertopics.list || [];
+  const list = d.supertopics.list.filter(t => t && t.id && str(t.name));
   const active = findSuperTopic(stUI.activeId);
-
-  $('#st_discover')
-    .prop('disabled', stUI.busy)
-    .text(stUI.busy ? '处理中…' : '↻ 发现超话');
+  const waiting = !!stUI.status;
 
   $('#st_plaza_view').css('display', active ? 'none' : 'flex');
   $('#st_detail_view').css('display', active ? 'flex' : 'none');
+  $('#st_status, #st_post_status').text(stUI.status).toggle(waiting);
+  $('#st_error, #st_post_error').text(stUI.error).toggle(!!stUI.error);
+  $('#st_discover, #st_refresh_posts, #hz_delete_topic').prop('disabled', waiting);
 
   if (!active) {
     stUI.activeId = null;
-    $('#st_status').text(stUI.busy ? (stUI.status || '正在整理超话…') : '').toggle(stUI.busy);
-    $('#st_error').text(stUI.error).toggle(!!stUI.error);
+    const counts = new Map();
+    for (const p of d.supertopics.posts) {
+      if (!p) continue;
+      const key = String(p.topicId);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
 
-    const followed = list.filter(t => t && t.follow);
-    $('#st_follow_sec').toggle(followed.length > 0);
-    $('#st_follow_count').text(`${followed.length} 个`);
-    $('#st_follow_list').addClass('st-follow-strip').html(followed.map(stFollowChipHtml).join(''));
+    $('#hz_filters').html(hzTabs({
+      all: '全部', follow: '我关注的', ...ST_KINDS,
+    }, stUI.filter));
 
-    $('#st_all_count').text(`${list.length} 个`);
-    $('#st_all_list').html(list.length
-      ? list.map((t, i) => stTopicItemHtml(t, i)).join('')
-      : '<div class="st-empty">点右上角「↻ 发现超话」，根据当前故事提取单人、CP、团体和主题超话。</div>');
+    const shown = list.filter(t =>
+      stUI.filter === 'all' ||
+      (stUI.filter === 'follow' ? t.follow : t.kind === stUI.filter)
+    ).sort((a, b) => Number(!!b.follow) - Number(!!a.follow));
+
+    $('#st_all_list').html(shown.map(t => `<button type="button" class="hz-card"
+      data-topic="${escapeHtml(t.id)}">
+      <span class="hz-card-kicker">${escapeHtml(stKindLabel(t.kind))}${t.follow ? ' / 已关注' : ''}</span>
+      <b dir="auto">${escapeHtml(t.name)}</b>
+      <span dir="auto">${escapeHtml(str(t.desc) || '这个圈还没有写介绍。')}</span>
+      <small>${counts.get(String(t.id)) || 0} 条帖子</small>
+    </button>`).join('') || '<p class="hz-empty">这里还没有圈子。可以自己建一个，或者从剧情找圈。</p>');
     return;
   }
 
-  const checked = active.lastCheck === weiboTodayKey();
-  const color = stColorClass(active);
-  const allPosts = stPostsOf(active.id, d).slice().reverse();
-  const shown = stUI.tab === 'hot' ? allPosts.filter(p => p.isEssence) : allPosts;
-  const aid = escapeHtml(active.id);
+  const posts = stPostsOf(active.id, d).slice().reverse();
+  const selected = posts.filter(p => p.isEssence);
+  $('#st_hero').html(`<section class="hz-hero">
+    <small>${escapeHtml(stKindLabel(active.kind))} / ${posts.length} 帖</small>
+    <h3 dir="auto">${escapeHtml(active.name)}</h3>
+    <p dir="auto">${escapeHtml(active.desc || active.focus || '来聊聊你在意的细节。')}</p>
+    <button type="button" class="hz-btn" id="hz_follow"
+      aria-pressed="${!!active.follow}">${active.follow ? '✓ 已关注' : '＋ 关注'}</button>
+  </section>`);
 
-  $('#st_hero')
-    .attr('class', `st-hero st-hero-dark st-hero-k-${escapeHtml(active.kind || 'topic')}`)
-    .html(`
-      <div class="st-hero-top">
-        <button type="button" class="st-hero-back" id="st_back_plaza" title="返回超话广场">
-          <i class="fa-solid fa-arrow-left"></i>
-        </button>
-        <span class="st-hero-badge">◇ 超话社区 · ${escapeHtml(stKindLabel(active.kind))}</span>
-        <div class="st-hero-top-acts">
-          <button type="button" class="st-hero-btn is-del" id="st_delete_topic" data-id="${aid}" title="删除此超话">
-            <i class="fa-solid fa-trash-can"></i>
-          </button>
-          <button type="button" class="st-hero-btn is-refresh" id="st_refresh_posts" data-id="${aid}"${stUI.busy ? ' disabled' : ''}>
-            ${stUI.busy ? '刷新中…' : '↻ 刷新'}
-          </button>
-        </div>
-      </div>
-      <div class="st-hero-main">
-        <div class="st-hero-ava xhs-t-${color}">${initial(active.name)}</div>
-        <div class="st-hero-info">
-          <div class="st-hero-title">
-            <b dir="auto">${escapeHtml(active.name)}</b>
-            <em class="st-hero-diamond">超话</em>
-          </div>
-          <div class="st-hero-desc" dir="auto">${escapeHtml(str(active.desc) || `关于 ${active.name} 的专属超话`)}</div>
-        </div>
-      </div>
-      <div class="st-hero-foot">
-        <div class="st-hero-stats">
-          <span><b>${allPosts.length}</b> 帖子</span>
-          <span><b>${active.streak || 0}</b> 连签天</span>
-          <span><b>${active.follow ? '已关注' : '未关注'}</b></span>
-        </div>
-        <div class="st-hero-btns">
-          <button type="button" class="st-hero-pill st-follow-btn${active.follow ? ' is-on' : ''}" data-id="${aid}">${active.follow ? '已关注' : '+ 关注'}</button>
-          <button type="button" class="st-hero-pill st-check-btn${checked ? ' is-on' : ''}" data-id="${aid}"${checked ? ' disabled' : ''}>${checked ? '已签到' : '签到'}</button>
-        </div>
-      </div>
-    `);
+  $('#hz_modes').html(hzTabs(Object.fromEntries(
+    Object.entries(HZ_MODES).map(([key, [title]]) => [key, title])
+  ), stUI.mode));
+  $('#hz_post_tabs').html(hzTabs({ all: '最新', hot: `精选 ${selected.length}` }, stUI.tab));
 
-  $('#forum_panel .st-detail-tab').removeClass('active');
-  $(`#forum_panel .st-detail-tab[data-tab="${stUI.tab}"]`).addClass('active');
-  $('#st_detail_count').text(`${shown.length} 条帖子`);
-
-  $('#st_post_status').text(stUI.busy ? (stUI.status || '正在刷新超话帖子…') : '').toggle(stUI.busy);
-  $('#st_post_error').text(stUI.error).toggle(!!stUI.error);
-
-  $('#st_post_list').html(shown.length
-    ? shown.map(stPostCardHtml).join('')
-    : `<div class="st-empty">${stUI.tab === 'hot' ? '这个超话还没有精华帖，点帖子右上角徽章可以加精。' : '点右上角「↻ 刷新」，生成只属于这个超话的内容。'}</div>`);
+  const $posts = $('#st_post_list');
+  const previous = $posts.attr('data-topic');
+  const opened = new Set(previous === String(active.id)
+    ? $posts.find('details[open]').get().map(el => el.dataset.hzComments)
+    : []);
+  const shown = stUI.tab === 'hot' ? selected : posts;
+  $posts.attr('data-topic', String(active.id)).html(
+    shown.map(p => hzPostHtml(p, opened.has(String(p.id)))).join('') ||
+    `<p class="hz-empty">${stUI.tab === 'hot'
+      ? '还没有精选。看到值得留下的帖子，就点「加到精选」。'
+      : '这个圈还很安静。选个方向翻几条新帖，或者自己留第一句话。'}</p>`
+  );
 }
 
 function renderSuperTopicCover(data = getData()) {
-  if (!$('#cover_st_preview').length) return;
-  const list = data.supertopics?.list || [];
-  const follow = list.filter(t => t && t.follow).length;
-  const postCount = (data.supertopics?.posts || []).length;
-  if (!list.length) {
-    $('#cover_st_preview').text('还没发现相关超话');
-    $('#cover_st_meta').text('单人 · CP · 团体 · 主题');
-    return;
-  }
-  const names = list.slice(0, 3).map(t => str(t.name)).filter(Boolean).join(' / ');
-  $('#cover_st_preview').text(names || '超话广场');
-  $('#cover_st_meta').text(`${list.length} 个超话 · 关注 ${follow} · ${postCount} 帖`);
+  const list = data.supertopics.list.filter(t => t && str(t.name));
+  const followed = list.filter(t => t.follow);
+  const names = (followed.length ? followed : list).slice(0, 3).map(t => t.name);
+
+  $('#cover_st_preview').text(names.join(' / ') || '还没有遇到同好');
+  $('#cover_st_meta').text(list.length
+    ? `${list.length} 个圈子 · 关注 ${followed.length} · ${data.supertopics.posts.length} 帖`
+    : '看日常 · 扒细节 · 开脑洞');
 }
 
 async function stDiscoverSourceBlock(ctx, config) {
@@ -8568,7 +8504,7 @@ ${source}
   return out;
 }
 
-async function generateSuperTopicPosts(topic) {
+async function generateSuperTopicPosts(topic, mode = 'daily') {
   const ctx = getContext();
   const config = effConfig();
   const sc = scaleOf(config);
@@ -8607,6 +8543,12 @@ async function generateSuperTopicPosts(topic) {
 现在你在 **「${topic.name}超话」** 里生成 **${count} 条** 超话新帖。
 ${lang}
 ${kindRule}
+
+【本轮发帖方向：${(HZ_MODES[mode] || HZ_MODES.daily)[0]}】
+${(HZ_MODES[mode] || HZ_MODES.daily)[1]}
+圈子分类决定聊谁或聊什么；本轮方向决定怎么写。两者同时遵守。
+同一批帖子要有不同切口，不能只是换个网名重复夸同一件事。
+至少一条评论要提出具体的补充、疑问或不同读法。
 
 【基础信息（仅用于确认人名/称呼，不要把无关正文剧情搬进来）】
 已知人物：${castNames || '无'}
@@ -8656,210 +8598,213 @@ ${existing.length ? `近期已有帖子（不要重复）：${existing.join(' / 
   return list;
 }
 
-async function actDiscoverSuperTopics() {
-  if (blockedNow() || stUI.busy) return;
+async function runClub(label, work) {
+  if (blockedNow()) return;
   if (getData() === detachedStore) {
-    notify('warning', '先打开一个聊天，再发现超话');
+    notify('warning', '先打开一个聊天，再使用同好站');
     return;
   }
-  const token = chatToken();
-  stUI.busy = true;
-  stUI.status = '正在从角色卡与正文提取超话…';
-  stUI.error = '';
-  renderSuperTopics();
 
+  const revision = chatRevision;
+  stUI.status = label;
+  stUI.error = '';
   try {
-    const existingNames = getData().supertopics.list.map(t => t.name);
-    const added = await generateDiscoverSuperTopics(existingNames);
-    if (chatToken() !== token) throw new Error('聊天已切换，提取结果已丢弃');
-    getData().supertopics.list.push(...added);
-    bumpNetworkIssue();
-    saveAll();
-    notify('success', `新发现了 ${added.length} 个超话`);
-    renderCover();
-  } catch (e) {
-    stUI.error = str(e?.message || e);
-    notify('error', '发现超话失败：' + stUI.error);
+    await run(label, async current => {
+      try {
+        renderSuperTopics();
+        await work(current);
+      } catch (e) {
+        if (revision === chatRevision) stUI.error = str(e?.message || e);
+        throw e;
+      }
+    });
   } finally {
-    stUI.busy = false;
-    stUI.status = '';
-    renderSuperTopics();
+    if (revision === chatRevision) {
+      stUI.status = '';
+      if (networkModule === 'supertopic') renderSuperTopics();
+    }
   }
 }
 
-async function actRefreshSuperTopic(topicId) {
-  if (blockedNow() || stUI.busy) return;
+function actDiscoverSuperTopics() {
+  return runClub('正在从剧情找圈…', async current => {
+    const names = getData().supertopics.list.filter(Boolean).map(t => t.name);
+    const added = await generateDiscoverSuperTopics(names);
+    const d = current();
+    // 请求期间可能手动建圈；提交时再按名称去重。
+    const have = new Set(d.supertopics.list.filter(Boolean)
+      .map(t => normalizeStName(t.name).toLowerCase()));
+    const fresh = added.filter(t => !have.has(normalizeStName(t.name).toLowerCase()));
+    if (!fresh.length) throw new Error('这次找到的圈子已经存在');
+    d.supertopics.list.push(...fresh);
+    bumpNetworkIssue(d);
+    notify('success', `找到了 ${fresh.length} 个新圈子`);
+  });
+}
+
+function actRefreshSuperTopic(topicId) {
   const topic = findSuperTopic(topicId);
   if (!topic) return;
-  const token = chatToken();
-  stUI.busy = true;
-  stUI.status = `正在生成「${topic.name}超话」新帖…`;
-  stUI.error = '';
-  renderSuperTopics();
+  const mode = stUI.mode;
 
-  try {
-    const posts = await generateSuperTopicPosts(topic);
-    if (chatToken() !== token) throw new Error('聊天已切换，超话新帖已丢弃');
-    getData().supertopics.posts.push(...posts);
-    bumpNetworkIssue();
-    saveAll();
-    notify('success', `「${topic.name}超话」新增 ${posts.length} 条帖子`);
-    $('#st_detail_scroll').scrollTop(0);
-    renderCover();
-  } catch (e) {
-    stUI.error = str(e?.message || e);
-    notify('error', '超话刷新失败：' + stUI.error);
-  } finally {
-    stUI.busy = false;
-    stUI.status = '';
-    renderSuperTopics();
-  }
+  return runClub(`「${topic.name}」正在更新…`, async current => {
+    const posts = await generateSuperTopicPosts({ ...topic }, mode);
+    const d = current();
+    if (!findSuperTopic(topicId)) throw new Error('这个圈子已经被删除');
+    d.supertopics.posts.push(...posts);
+    bumpNetworkIssue(d);
+    if (String(stUI.activeId) === String(topicId)) stUI.tab = 'all';
+    notify('success', `新增 ${posts.length} 条圈内帖子`);
+  });
 }
 
 function bindSuperTopicEvents() {
   const $view = $('#forum_supertopic_view');
   $view.off('.forumSt');
 
-  $view.on('click.forumSt', '#st_discover', () => actDiscoverSuperTopics());
+  $view.on('click.forumSt', '#st_discover', actDiscoverSuperTopics);
+  $view.on('click.forumSt', '#st_refresh_posts', () => actRefreshSuperTopic(stUI.activeId));
 
-  $view.on('click.forumSt', '#st_add_toggle', () => {
-    $('#st_add_box').slideToggle(160);
-  });
-  $view.on('click.forumSt', '#st_add_cancel', () => {
-    $('#st_add_box').slideUp(140);
-  });
-  $view.on('click.forumSt', '#st_add_save', () => {
-    const name = normalizeStName($('#st_add_name').val());
-    if (!name) { notify('warning', '先写个超话名'); return; }
-    const d = getData();
-    if (d.supertopics.list.some(t => str(t.name).toLowerCase() === name.toLowerCase())) {
-      notify('warning', '这个超话已经有了');
-      return;
-    }
-    const kind = str($('#st_add_kind').val());
-    const topic = {
-      id: makeId('st'),
-      name,
-      kind: Object.prototype.hasOwnProperty.call(ST_KINDS, kind) ? kind : 'topic',
-      focus: str($('#st_add_focus').val()) || name,
-      desc: str($('#st_add_desc').val()),
-      follow: true,
-      streak: 0,
-      lastCheck: '',
-      createdAt: Date.now(),
-    };
-    d.supertopics.list.unshift(topic);
-    saveAll();
-    $('#st_add_name, #st_add_focus, #st_add_desc').val('');
-    $('#st_add_box').slideUp(140);
+  $view.on('click.forumSt', '#hz_filters button, #hz_modes button, #hz_post_tabs button', function () {
+    const group = this.parentElement.id;
+    const key = this.dataset.key;
+    if (group === 'hz_filters') stUI.filter = key;
+    if (group === 'hz_modes') stUI.mode = key;
+    if (group === 'hz_post_tabs') stUI.tab = key;
     renderSuperTopics();
-    renderCover();
-    notify('success', `已创建并关注「${name}超话」`);
   });
 
-  $view.on('click.forumSt', '.st-item-open', function () {
-    const id = String($(this).attr('data-id') || '');
-    if (!findSuperTopic(id)) return;
-    stUI.activeId = id;
+  $view.on('click.forumSt', '.hz-card[data-topic]', function () {
+    const t = findSuperTopic(this.dataset.topic);
+    if (!t) return;
+    if (String(stUI.activeId) !== String(t.id)) {
+      $('#hz_post_text').val('');
+      $('#st_detail_view .hz-compose').prop('open', false);
+    }
+    stUI.activeId = t.id;
     stUI.tab = 'all';
     stUI.error = '';
-    $('#st_detail_scroll').scrollTop(0);
     renderSuperTopics();
+    $('#st_detail_scroll').scrollTop(0);
   });
 
-  $view.on('click.forumSt', '#st_back_plaza', () => {
+  $view.on('click.forumSt', '#st_back_plaza', e => {
+    // 阻止旧的 .network-home 委托事件把用户直接送回六栏目录。
+    e.stopPropagation();
     stUI.activeId = null;
     stUI.error = '';
     renderSuperTopics();
   });
 
-  $view.on('click.forumSt', '.st-follow-btn', function (e) {
-    e.stopPropagation();
-    const t = findSuperTopic($(this).attr('data-id'));
+  $view.on('click.forumSt', '#st_add_toggle', function () {
+    const show = $(this).attr('aria-expanded') !== 'true';
+    $(this).attr('aria-expanded', String(show));
+    $('#st_add_box').toggle(show);
+    if (show) $('#st_add_name').trigger('focus');
+  });
+
+  $view.on('submit.forumSt', '#st_add_box', e => {
+    e.preventDefault();
+    const d = getData();
+    if (d === detachedStore) return notify('warning', '先打开一个聊天');
+    const name = normalizeStName($('#st_add_name').val());
+    if (!name) return notify('warning', '先写个圈名');
+    if (d.supertopics.list.some(t => normalizeStName(t?.name).toLowerCase() === name.toLowerCase())) {
+      return notify('info', '这个圈子已经存在');
+    }
+
+    const kind = str($('#st_add_kind').val());
+    d.supertopics.list.unshift({
+      id: makeId('st'), name,
+      kind: Object.prototype.hasOwnProperty.call(ST_KINDS, kind) ? kind : 'topic',
+      focus: str($('#st_add_focus').val()).slice(0, 40) || name,
+      desc: str($('#st_add_desc').val()).slice(0, 60),
+      follow: true, streak: 0, lastCheck: '', createdAt: Date.now(),
+    });
+    saveAll();
+    e.currentTarget.reset();
+    $('#st_add_box').hide();
+    $('#st_add_toggle').attr('aria-expanded', 'false');
+    stUI.filter = 'all';
+    renderSuperTopics();
+    renderCover(d);
+  });
+
+  $view.on('click.forumSt', '#hz_follow', () => {
+    const t = findSuperTopic(stUI.activeId);
     if (!t) return;
     t.follow = !t.follow;
     saveAll();
     renderSuperTopics();
     renderCover();
-    notify('info', t.follow ? `已关注「${t.name}超话」` : `已取消关注「${t.name}超话」`);
   });
 
-  $view.on('click.forumSt', '.st-check-btn', function (e) {
-    e.stopPropagation();
-    const t = findSuperTopic($(this).attr('data-id'));
-    if (!t) return;
-    const today = weiboTodayKey();
-    const yesterday = weiboTodayKey(-1);
-    if (t.lastCheck === today) return;
-    t.streak = t.lastCheck === yesterday ? (clampInt(t.streak, 0, 9999, 0) + 1) : 1;
-    t.lastCheck = today;
-    saveAll();
-    renderSuperTopics();
-    notify('success', `「${t.name}超话」签到成功 · 连续 ${t.streak} 天`);
-  });
-
-  $view.on('click.forumSt', '#st_refresh_posts', function () {
-    actRefreshSuperTopic($(this).attr('data-id'));
-  });
-
-  $view.on('click.forumSt', '#st_delete_topic', function () {
-    if (stUI.busy) return;
-    const t = findSuperTopic($(this).attr('data-id'));
-    if (!t || !confirm(`删除「${t.name}超话」及其全部帖子？`)) return;
+  $view.on('submit.forumSt', '#hz_post_form', e => {
+    e.preventDefault();
+    const t = findSuperTopic(stUI.activeId);
+    const text = str($('#hz_post_text').val()).slice(0, 500);
+    if (!t || !text || getData() === detachedStore) return;
     const d = getData();
-    const tid = String(t.id);
-    d.supertopics.list = d.supertopics.list.filter(x => String(x?.id) !== tid);
-    d.supertopics.posts = d.supertopics.posts.filter(p => String(p?.topicId) !== tid);
+    d.supertopics.posts.push({
+      id: makeId('stp'), topicId: t.id, type: 'weibo',
+      title: '', content: text, author: myAlias(),
+      tags: [], posts: [], likes: 0, isLiked: false, isEssence: false,
+      isUserClubPost: true, createdAt: Date.now(),
+    });
+    saveAll();
+    $('#hz_post_text').val('');
+    $('#st_detail_view .hz-compose').prop('open', false);
+    stUI.tab = 'all';
+    renderSuperTopics();
+    renderCover(d);
+  });
+
+  $view.on('click.forumSt', '#hz_delete_topic', () => {
+    if (anyBusy()) return notify('info', '等当前生成结束再删除');
+    const t = findSuperTopic(stUI.activeId);
+    if (!t || !confirm(`删除「${t.name}」和圈内所有帖子？此操作不可撤销。`)) return;
+    const d = getData();
+    d.supertopics.list = d.supertopics.list.filter(x => String(x?.id) !== String(t.id));
+    d.supertopics.posts = d.supertopics.posts.filter(p => String(p?.topicId) !== String(t.id));
     stUI.activeId = null;
     saveAll();
     renderSuperTopics();
-    renderCover();
+    renderCover(d);
   });
 
-  $view.on('click.forumSt', '.st-detail-tab', function () {
-    stUI.tab = String($(this).attr('data-tab')) === 'hot' ? 'hot' : 'all';
-    renderSuperTopics();
-  });
-
-  $view.on('click.forumSt', '.st-post-like', function (e) {
-    e.stopPropagation();
-    const id = String($(this).attr('data-id') || '');
-    const p = getData().supertopics.posts.find(x => String(x?.id) === id);
-    if (!p) return;
-    p.isLiked = !p.isLiked;
-    p.likes = Math.max(0, (Number(p.likes) || 0) + (p.isLiked ? 1 : -1));
-    saveAll();
-    $(this).toggleClass('liked', p.isLiked)
-      .html(`<i class="${p.isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i> ${p.likes}`);
-  });
-
-  $view.on('click.forumSt', '.st-post-ess', function (e) {
-    e.stopPropagation();
-    const id = String($(this).attr('data-id') || '');
-    const p = getData().supertopics.posts.find(x => String(x?.id) === id);
-    if (!p) return;
-    p.isEssence = !p.isEssence;
-    saveAll();
-    renderSuperTopics();
-  });
-
-  $view.on('click.forumSt', '.st-post-del', function (e) {
-    e.stopPropagation();
-    const id = String($(this).attr('data-id') || '');
+  $view.on('click.forumSt', '.hz-like, .hz-pick, .hz-del', function () {
     const d = getData();
-    const idx = d.supertopics.posts.findIndex(x => String(x?.id) === id);
+    const id = this.dataset.id;
+    const idx = d.supertopics.posts.findIndex(p =>
+      String(p?.id) === id && String(p?.topicId) === String(stUI.activeId));
     if (idx < 0) return;
-    const snap = d.supertopics.posts[idx];
+    const p = d.supertopics.posts[idx];
+
+    if (this.classList.contains('hz-like')) {
+      p.isLiked = !p.isLiked;
+      p.likes = Math.max(0, (Number(p.likes) || 0) + (p.isLiked ? 1 : -1));
+      saveAll();
+      $(this).attr('aria-pressed', String(p.isLiked)).text(`♡ ${p.likes}`);
+      return;
+    }
+    if (this.classList.contains('hz-pick')) {
+      p.isEssence = !p.isEssence;
+      saveAll();
+      renderSuperTopics();
+      return;
+    }
+
     d.supertopics.posts.splice(idx, 1);
     saveAll();
     renderSuperTopics();
-    showUndo('已删除一条超话帖子', () => {
+    renderCover(d);
+    showUndo('已删除一条圈内帖子', () => {
       const fresh = getData();
-      if (fresh.supertopics.posts.some(x => String(x?.id) === id)) return;
-      fresh.supertopics.posts.splice(Math.min(idx, fresh.supertopics.posts.length), 0, snap);
+      if (!findSuperTopic(p.topicId) || fresh.supertopics.posts.some(x => String(x?.id) === id)) return;
+      fresh.supertopics.posts.splice(Math.min(idx, fresh.supertopics.posts.length), 0, p);
       saveAll();
       renderSuperTopics();
-      renderCover();
+      renderCover(fresh);
     });
   });
 }
