@@ -10153,10 +10153,6 @@ function bindEvents() {
     $(e.target).closest('.mo-reply').find('.mo-reply-send').trigger('click');
   });
 
-  $(document).on('click', '#forum_panel .like-btn', function (e) {
-    e.stopPropagation();
-    const t = findThread($(this).attr('data-id'));
-
   /* ---------- 卡片操作 ---------- */
   $(document).on('click', '#forum_panel .like-btn', function (e) {
     e.stopPropagation();
