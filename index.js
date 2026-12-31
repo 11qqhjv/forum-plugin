@@ -62,7 +62,6 @@ let activeChar = null;
 let charQuote = null;
 let activeMail = null;
 let activeCrack = null;        // 正在破解哪个目标
-let activeOld = null;          // 正在看谁的旧帖
 let mailFilter = 'all';
 let pendingFwd = null;
 let paAccount = null;         // 正在用哪个号发帖
@@ -1228,9 +1227,8 @@ async function importData(file) {
 
   currentTag = null; currentEvent = null; currentFilter = 'forum';
   activeChar = null; activeDM = null; activeMail = null;
-  activeCrack = null; activeOld = null;
-      resetFanView();
-        resetStView();
+  activeCrack = null;
+        resetFanView();
   stirOpenId = null; stirDraft = ''; stirAs = '';
   autoQueue = [];
   forumRenderLimit = FORUM_PAGE_SIZE;
@@ -6763,7 +6761,6 @@ function renderCrack() {
 }
 
 function openOldPosts(acc) {
-  activeOld = acc.id;
   $('#oldposts_title').text(`${acc.handle} 的旧帖`);
   $('#oldposts_list').html((acc.oldPosts || []).map(p => `
     <div class="oldpost-card">
@@ -9713,12 +9710,10 @@ function bindEvents() {
 
   /* ---------- 旧帖 ---------- */
   $(document).on('click', '#oldposts_close', () => {
-    $('#forum_oldposts').hide();
-    activeOld = null;
-    renderVault();
+    $('#forum_oldposts').hide(); renderVault();
     $('#forum_vault').css('display', 'flex');
   });
-  $(document).on('click', '#forum_oldposts', function (e) { if (e.target === this) { $(this).hide(); activeOld = null; } });
+  $(document).on('click', '#forum_oldposts', function (e) { if (e.target === this) { $(this).hide(); } });
 
   /* ---------- 用某个号发帖 ---------- */
     $(document).on('click', '#post_as_back', () => {
@@ -10887,9 +10882,8 @@ function bindEvents() {
     currentTag = null; currentEvent = null;
     stirOpenId = null; stirDraft = ''; stirAs = '';
     lastError = null; activeChar = null; activeDM = null; activeMail = null; paAccount = null;
-    activeCrack = null; activeOld = null;
-        resetFanView();
-          resetStView();
+    activeCrack = null;
+          resetFanView();
     saveAll();
     render();
     if (networkModule === 'media' && $('#forum_panel').is(':visible')) renderPaper();
@@ -11009,9 +11003,8 @@ function bindChatChange() {
         momentReplyId = null; momentDraft = '';
         activeDM = null; activeChar = null; activeMail = null;
         charQuote = null;
-        activeCrack = null; activeOld = null;
-            resetFanView();
-              resetStView();
+        activeCrack = null;
+          resetFanView();    
         paAccount = null; lastError = null; mailFilter = 'all';
         autoQueue = [];      // 换了聊天，上一个聊天排的队不要了
         lastTurnId = -1;
