@@ -7306,7 +7306,7 @@ function actEvent() {
     bumpNetworkIssue();
     // ===== EVENT ISSUE END =====
     currentTag = null;
-    currentFilter = 'forum';
+    currentFilter = 'all';
     currentEvent = event.id;
     saveAll();
     notify('success', `「${event.title}」· ${threads.length} 个平台`);
@@ -7341,7 +7341,7 @@ function actNecro(keyword) {
     // ===== NECRO ISSUE END =====
     currentTag = null;
     currentEvent = null;
-    currentFilter = 'forum';
+    currentFilter = PLATFORMS.includes(t.type) ? t.type : 'forum';
     saveAll();
     notify('success', '翻出来一个老帖');
     $('#forum_list').scrollTop(0);
@@ -7572,7 +7572,7 @@ function actPostAs(accountId, text, mode) {
 
     currentTag = null;
     currentEvent = null;
-    currentFilter = 'forum';
+    currentFilter = PLATFORMS.includes(thread.type) ? thread.type : 'forum';
     saveAll();
     $('#forum_list').scrollTop(0);
 
