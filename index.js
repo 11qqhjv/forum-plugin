@@ -43,12 +43,14 @@ const defaultConfig = {
   divReadStory: false,    // 占卜解读是否贴合正文
 };
 
-let currentFilter = 'all';
+let currentFilter = 'forum';
 let currentTag = null;
 let currentEvent = null;
-let stirOpenId = null;
-let stirDraft = '';
-let stirAs = '';              // 带节奏时选的身份（账号 id，空表示用自己的小号）
+let stirOpenId = null; 
+let stirDraft = ''; 
+let stirAs = '';
+let momentReplyId = null; 
+let momentDraft = '';           // 带节奏时选的身份（账号 id，空表示用自己的小号）
 let busy = false;
 let busyLabel = '';
 let imBusy = false;
@@ -607,6 +609,7 @@ function getData() {
   if (!meta[MODULE] || typeof meta[MODULE] !== 'object') meta[MODULE] = {};
   const d = meta[MODULE];
   if (!Array.isArray(d.threads)) d.threads = [];
+  if (!Array.isArray(d.moments)) d.moments = [];
   if (!Array.isArray(d.hidden)) d.hidden = [];
   if (!Array.isArray(d.events)) d.events = [];
   if (!Array.isArray(d.dms)) d.dms = [];
@@ -1272,7 +1275,7 @@ async function importData(file) {
   if (networkModule === 'divination' && $('#forum_panel').is(':visible')) renderDivination();
   // ===== PAPER IMPORT END =====
 
-  currentTag = null; currentEvent = null; currentFilter = 'all';
+  currentTag = null; currentEvent = null; currentFilter = 'forum';
   activeChar = null; activeDM = null; activeMail = null;
   activeCrack = null; activeOld = null;
       resetFanView();
@@ -3380,13 +3383,13 @@ async function settleCrackFail(job) {
   notify('warning', '四次全错，被发现了。他在社区发了警报，你手里的号都被盯紧了');
 
   if (hasRecord(d)) {
-    imBusy = true;
+    setImBusy(true);
     try {
       await spawnOwnerHunter(job.target, null);
     } catch (e) {
       console.warn('[幻境社区] 号主的邮件没发出来', e);
     } finally {
-      imBusy = false;
+      setImBusy(false);
       if ($('#forum_panel').is(':visible')) render();
     }
   }
@@ -3417,6 +3420,7 @@ function ownerTick(acc) {
 // 号主找上门：建骚扰者档案 + 发第一封试探邮件
 async function spawnOwnerHunter(owner, accountId) {
   const token = chatToken();
+  const revision = chatRevision;
   const d = getData();
 
   let h = accountId
@@ -3448,7 +3452,7 @@ async function spawnOwnerHunter(owner, accountId) {
   // 新档案先不落盘，邮件生成成功且聊天没变才一起保存
   const mail = await generateHarassMail(h, owner);
 
-  if (chatToken() !== token) {
+  if (chatRevision !== revision || chatToken() !== token) {
     throw new Error('聊天已经切换，号主邮件已丢弃');
   }
 
@@ -3475,6 +3479,7 @@ async function doOwnerRevenge(acc) {
   if (!acc) return;
 
   const token = chatToken();
+  const revision = chatRevision;
   const accountId = acc.id;
   const snapshot = { ...acc };
 
@@ -3493,7 +3498,7 @@ async function doOwnerRevenge(acc) {
   try {
     const ex = await generateExposure(snapshot);
 
-    if (chatToken() !== token) {
+    if (chatRevision !== revision || chatToken() !== token) {
       console.info('[幻境社区] 聊天已切换，号主曝光帖已丢弃');
       return;
     }
@@ -3943,9 +3948,10 @@ ${kindRule}
 // 追击邮件（也负责号主的第一封试探）
 async function generateHarassMail(h, targetInfo) {
   const token = chatToken();
+  const revision = chatRevision;
   const ctx = getContext();
   const config = effConfig();
-  const story = await storyBlock(ctx, config, 'mail');
+  const story = h.fromBottle ? BOTTLE_ISOLATION : await storyBlock(ctx, config, 'mail');
   const alias = myAlias();
   const addr = myMailAddr();
   const d = getData();
@@ -4009,7 +4015,7 @@ ${kindRule}
 
   const parsed = await callMailJSON(prompt, 700);
 
-  if (chatToken() !== token) {
+  if (chatRevision !== revision || chatToken() !== token) {
     throw new Error('聊天已经切换，这封骚扰邮件已丢弃');
   }
 
@@ -4035,10 +4041,9 @@ ${kindRule}
 async function replyHarassMail(mail, text) {
   const ctx = getContext();
   const config = effConfig();
-  const level = distanceOf(config);
-  const story = await storyBlock(ctx, config, 'mail');
-  const alias = myAlias();
   const h = findHarasser(mail.harasserId);
+  const story = h?.fromBottle ? BOTTLE_ISOLATION : await storyBlock(ctx, config, 'mail');
+  const alias = myAlias();
 
   const log = (mail.thread || []).slice(0, -1)
     .map(t => `${t.who === 'me' ? alias : mail.from}：${t.text}`).join('\n');
@@ -4137,7 +4142,7 @@ async function continueDM(dm, userText) {
   const ctx = getContext();
   const config = effConfig();
   const level = distanceOf(config);
-  const story = await storyBlock(ctx, config);
+  const story = dm.fromBottle ? BOTTLE_ISOLATION : await storyBlock(ctx, config);
   const alias = myAlias();
 
   const log = dm.messages.slice(0, -1).slice(-10)
@@ -4175,6 +4180,12 @@ const SEA_BLOCK = `【赛博海洋 · 独立场景】
 这里是赛博网络世界的"漂流瓶海域"：一个和任何社区、论坛、连载作品都无关的匿名水域。
 扔瓶子和捞瓶子的人彼此素不相识，纸条在海上漂流，谁捡到算谁的。
 纸条和回复只关于陌生人自己：生活、心情、奇遇、骗局、暗号——与任何作品剧情、社区热点、别人的八卦无关。`;
+
+// 漂流瓶引出的后续（上钩邮件 / 破防私信 / 之后的往来）同样不许扯上故事剧情
+const BOTTLE_ISOLATION = `【与故事无关 · 独立场景】
+这条线索来自赛博海洋的漂流瓶：对方只是一个素不相识的陌生网友。
+和任何社区、论坛、连载作品、故事剧情都没有关系。
+不要提及、暗示或引用任何故事剧情、角色、事件；只写这个陌生人自己的事。`;
 
 const BOTTLE_PERSONAS = [
   // —— 图财系 · 对接「圈钱主播」——
@@ -4454,6 +4465,7 @@ async function settleBottleHook(b) {
   if (!p || p.good || !p.kind) return;
 
   const token = chatToken();
+  const revision = chatRevision;
   const h = {
     id: makeId('h'),
     handle: b.author || '扔瓶子的人',
@@ -4463,10 +4475,11 @@ async function settleBottleHook(b) {
     knows: p.knows,
     heat: Math.min(50, 20 + b.turns * 5),   // 聊得越久越觉得你上道
     blocked: false, gaveUp: false, mails: 0,
+    fromBottle: true,
   };
 
   const mail = await generateHarassMail(h, null);
-  if (chatToken() !== token) throw new Error('聊天已经切换，这封邮件已丢弃');
+  if (chatRevision !== revision || chatToken() !== token) throw new Error('聊天已经切换，这封邮件已丢弃');
 
   const d = getData();
   d.harassers.push(h);
@@ -4481,8 +4494,6 @@ async function settleBottleHook(b) {
 
 // 破防私信：他加了你好友，气急败坏地质问
 async function generateBottleHuntDM(p, author, log) {
-  const alias = myAlias();
-
   const prompt = `${SEA_BLOCK}
 你在扮演一个往海里扔漂流瓶钓鱼的人，被捡到瓶子的人拉黑了。你破防了，想办法找到了他的私信。
 【你的人设】${p.brief}
@@ -4507,6 +4518,7 @@ ${log}
     knows: str(parsed?.knows) || '他知道你拉黑了他',
     threadId: null,
     threadTitle: '漂流瓶 · 被你拉黑的人',
+    fromBottle: true,
     messages: [{ who: 'them', text: opening, at: Date.now() }],
     unread: true,
     createdAt: Date.now(),
@@ -4515,7 +4527,6 @@ ${log}
 
 // 破防邮件：换了个邮箱继续纠缠
 async function generateBottleRageMail(h, p, log) {
-  const alias = myAlias();
   const lang = langBlock('mail', false);
 
 
@@ -4566,9 +4577,7 @@ ${log}
 
 // 破防挂人帖：公开处刑
 async function generateBottleShamePost(p, author, log) {
-  const ctx = getContext();
   const config = effConfig();
-  const level = distanceOf(config);
   const sc = scaleOf(config);
   const alias = myAlias();
 
@@ -4613,6 +4622,7 @@ async function settleBottleBreakdown(b) {
   if (!p || p.good || !p.kind) return;
 
   const token = chatToken();
+  const revision = chatRevision;
   const log = b.messages.slice(-10).map(m =>
     `${m.who === 'me' ? myAlias() : (b.author || '对方')}：${m.text}`
   ).join('\n');
@@ -4626,6 +4636,7 @@ async function settleBottleBreakdown(b) {
     knows: `${p.knows}，之后你把他拉黑了`,
     heat: 65,   // 破防起步就是失控区
     blocked: false, gaveUp: false, mails: 0,
+    fromBottle: true,
   };
 
   const roll = Math.random();
@@ -4633,7 +4644,7 @@ async function settleBottleBreakdown(b) {
 
   if (channel === 'dm') {
     const dm = await generateBottleHuntDM(p, b.author, log);
-    if (chatToken() !== token) throw new Error('聊天已经切换，破防私信已丢弃');
+    if (chatRevision !== revision || chatToken() !== token) throw new Error('聊天已经切换，破防私信已丢弃');
     const d = getData();
     d.harassers.push(h);
     d.dms.push(dm);
@@ -4647,7 +4658,7 @@ async function settleBottleBreakdown(b) {
 
   if (channel === 'mail') {
     const mail = await generateBottleRageMail(h, p, log);
-    if (chatToken() !== token) throw new Error('聊天已经切换，破防邮件已丢弃');
+    if (chatRevision !== revision || chatToken() !== token) throw new Error('聊天已经切换，破防邮件已丢弃');
     const d = getData();
     d.harassers.push(h);
     d.mails.push(mail);
@@ -4660,7 +4671,7 @@ async function settleBottleBreakdown(b) {
   }
 
   const thread = await generateBottleShamePost(p, b.author, log);
-  if (chatToken() !== token) throw new Error('聊天已经切换，挂人帖已丢弃');
+  if (chatRevision !== revision || chatToken() !== token) throw new Error('聊天已经切换，挂人帖已丢弃');
   const d = getData();
   d.harassers.push(h);
   d.threads.push(thread);
@@ -5183,17 +5194,23 @@ function fanKindRule(kind, targetName, mainName) {
 恰好四条，有真情实感的支持／嗑点分析，也有至少一条不吃本配对、逆 CP 或更偏好其他互动的声音（stance 用 support / craft / opposed）。`;
 }
 
-function fanBiTextFields(raw, keys) {
+function fanBiTextFields(raw, keys, requireZh = false) {
   const out = {};
   const bi = {};
 
   for (const key of keys) {
     const val = raw?.[key];
     if (typeof val === 'string') {
+      if (requireZh && visibleText(val)) {
+        throw new Error(`同人双语：${key} 没有按原文＋中文译文返回，本次未保存`);
+      }
       out[key] = val.trim();
       continue;
     }
     if (Array.isArray(val) && val.length) {
+      if (requireZh && val.some(p => !p || typeof p.zh !== 'string' || !visibleText(p.zh))) {
+        throw new Error(`同人双语：${key} 有段落漏了中文译文，本次未保存`);
+      }
       const f = forumTextFields({ [key]: val }, [key]);
       out[key] = f[key] || '';
       if (f._bi?.[key]) bi[key] = f._bi[key];
@@ -5206,7 +5223,7 @@ function fanBiTextFields(raw, keys) {
   return out;
 }
 
-function sanitizeFanWork(raw, kind, targetName, castNames, mainName) {
+function sanitizeFanWork(raw, kind, targetName, castNames, mainName, requireZh = false) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('同人稿件格式不正确，没有保存');
   }
@@ -5226,7 +5243,7 @@ function sanitizeFanWork(raw, kind, targetName, castNames, mainName) {
     return pair[0] !== pair[1] ? pair : null;
   };
 
-  const fields = fanBiTextFields(raw, ['title', 'summary', 'content']);
+  const fields = fanBiTextFields(raw, ['title', 'summary', 'content'], requireZh);
   const title = fields.title;
   const author = text('author');
   const summary = fields.summary;
@@ -5293,7 +5310,7 @@ function sanitizeFanWork(raw, kind, targetName, castNames, mainName) {
     throw new Error('同人评论没有交齐四条，没有保存');
   }
   const comments = raw.comments.slice(0, 4).map(c => {
-    const cf = fanBiTextFields(c, ['content']);
+    const cf = fanBiTextFields(c, ['content'], requireZh);
     const out = {
       author: typeof c?.author === 'string' ? c.author.trim() : '',
       content: cf.content,
@@ -5451,7 +5468,8 @@ ${JSON.stringify(schema, null, 2)}`;
     throw new Error(`《${FAN_KINDS[plan.kind]}》没有返回完整合法的 JSON`);
   }
 
-  const work = sanitizeFanWork(parsed, plan.kind, targetName, castNames, mainName);
+  const requireZh = String(prompt).includes('【FAN_ZH_REQUIRED】');
+  const work = sanitizeFanWork(parsed, plan.kind, targetName, castNames, mainName, requireZh);
   if (!work) return { work: null, missingOther: plan.kind === 'breakcp' };
 
   if (work.kind === 'dream') {
@@ -5671,6 +5689,8 @@ function setBusy(on, label = '') {
   busy = on;
   busyLabel = on ? label : '';
   $('#forum_quick_gen').toggleClass('fa-spin', !!on);
+
+  if (!on) scheduleAutoDrain();
 }
 
 function errorBannerHtml() {
@@ -5901,16 +5921,6 @@ function xhsPinHtml(t) {
   </article>`;
 }
 /* ==================== 微博 · 超话／签到／打赏 ==================== */
-
-function weiboTodayKey(offsetDays = 0) {
-  const dt = new Date(Date.now() + offsetDays * 86400000);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-
 function weiboTipBoxHtml(t) {
   if (String(tipOpenId) !== String(t.id)) return '';
   const id = escapeHtml(t.id);
@@ -6382,6 +6392,66 @@ function cardHtml(t) {
   const fmHead = `<div class="fm-head"><span class="fm-prefix fm-${pf.cls}">${escapeHtml(pf.text)}</span><span class="fm-stats">${Number(t.likes) || 0} 赞 · ${commentCount} 回帖</span></div>`;
   return `<div class="${cls.join(' ')}">${actions}${fmHead}${marksHtml}${titleHtml}${header}${contentHtml}${voteHtml(t)}${tagsHtml}${actionBar}${necroFoot}${stirHtml}${postsWrapper}</div>`;
 }
+function momentCardHtml(m) {
+  const ch = m.kind === 'char' && m.avatarKey ? findCharByKey(m.avatarKey) : null;
+  const face = ch
+    ? `<div class="mo-face">${faceInner(ch)}</div>`
+    : `<div class="mo-face mo-face-txt">${initial(m.author)}</div>`;
+  const likes = Array.isArray(m.likes) ? m.likes.filter(Boolean) : [];
+  const comments = Array.isArray(m.comments) ? m.comments.filter(c => c && str(c.text)) : [];
+
+  return `<article class="mo-card" data-id="${escapeHtml(m.id)}">
+    <div class="mo-head">
+      ${face}
+      <div class="mo-who">
+        <b>${escapeHtml(m.author || '某人')}</b>
+        <span>${escapeHtml(timeAgo(m.at))}${m.kind === 'npc' ? ' · 世界书里的熟人' : ''}</span>
+      </div>
+    </div>
+    <div class="mo-text">${escapeHtml(m.text)}</div>
+    ${likes.length ? `<div class="mo-likes"><i class="fa-solid fa-heart"></i><span>${escapeHtml(likes.join('、'))}</span></div>` : ''}
+    ${comments.length ? `<div class="mo-comments">${comments.map(c =>
+      `<div class="mo-comment"><b>${escapeHtml(c.author || '路人')}</b>${escapeHtml(c.text)}</div>`).join('')}</div>` : ''}
+    <div class="mo-bar">
+      <button type="button" class="mo-like-btn${m.isLiked ? ' liked' : ''}" data-id="${escapeHtml(m.id)}">
+        <i class="${m.isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i> 赞${likes.length ? ` ${likes.length}` : ''}
+      </button>
+      <button type="button" class="mo-cmt-btn" data-id="${escapeHtml(m.id)}">
+        <i class="fa-regular fa-comment"></i> 评论${comments.length ? ` ${comments.length}` : ''}
+      </button>
+    </div>
+    ${String(momentReplyId) === String(m.id) ? `<div class="mo-reply">
+      <input type="text" class="mo-reply-input" placeholder="说点什么…" value="${escapeHtml(momentDraft)}">
+      <button type="button" class="mo-reply-send" data-id="${escapeHtml(m.id)}">发送</button>
+    </div>` : ''}
+  </article>`;
+}
+
+function renderMoments(data = getData()) {
+  const $list = $('#forum_list');
+  if (!$list.length) return;
+  $('#forum_trends').empty().hide();
+
+  const head = (lastError ? errorBannerHtml() : '') + (busy ? loadingHtml() : '');
+  const scroll = $list.scrollTop();
+  const list = (Array.isArray(data.moments) ? data.moments : []).slice().reverse();
+
+  if (!list.length) {
+    $list.attr('data-mode', 'empty');
+    $list.html(head + (busy ? '' : `<div class="empty-state">
+      <i class="fa-regular fa-images"></i>
+      <p>朋友圈还很安静</p>
+      <div class="es-sub">M O M E N T S &nbsp; E M P T Y</div>
+      <button class="empty-btn" id="moments_gen">刷新朋友圈</button>
+    </div>`));
+    return;
+  }
+
+  $list.attr('data-mode', 'moments');
+  $list.html(head + list.map(momentCardHtml).join(''));
+  $list.scrollTop(scroll);
+}
+
 function render() {
   const $list = $('#forum_list');
   if (!$list.length) return;
@@ -6390,8 +6460,11 @@ function render() {
 
   $('#forum_panel .filter-pill').removeClass('active');
   $(`#forum_panel .filter-pill[data-filter="${currentFilter}"]`).addClass('active');
-  renderTrends(data);
   renderBadge(data);
+
+  if (currentFilter === 'moments') { renderMoments(data); return; }
+
+  renderTrends(data);
 
   const hidden = new Set(data.hidden.map(String));
   let threads = data.threads.filter(t => !hidden.has(String(t.id)));
@@ -6910,6 +6983,23 @@ function renderCharChat(pending = false) {
 
   const chat = getChat(activeChar);
   const lastIdx = chat.messages.length - 1;
+  let retakeStart = chat.messages.length;
+  const tail = chat.messages.at(-1);
+  if (tail && tail.who === 'them') {
+    let idx = chat.messages.length - 1;
+    while (
+      idx >= 0 &&
+      chat.messages[idx]?.who === 'them' &&
+      chat.messages[idx]?.turnId === tail.turnId
+    ) {
+      idx -= 1;
+    }
+    const prev = idx >= 0 ? chat.messages[idx] : null;
+    if (prev && (prev.who === 'me' || prev.who === 'fwd')) {
+      retakeStart = idx + 1;
+    }
+  }
+  const canRetakeLast = retakeStart < chat.messages.length;
 
   const body = chat.messages.map((m, i) => {
     if (m.who === 'sys') {
@@ -6934,7 +7024,7 @@ function renderCharChat(pending = false) {
     if (m.who === 'me') {
       tools.push(`<button type="button" class="wx-act-btn wx-recall-btn" data-idx="${i}">撤回</button>`);
     }
-    if (!pending && m.who === 'them' && i === lastIdx) {
+    if (!pending && m.who === 'them' && i === lastIdx && canRetakeLast) {
       tools.push(`<span class="retake-btn"><i class="fa-solid fa-rotate-right"></i> 重新生成</span>`);
     }
     const toolsHtml = tools.length ? `<div class="msg-tools">${tools.join('')}</div>` : '';
@@ -7067,13 +7157,19 @@ function openDM(id) {
 // 它会校验聊天没被切换，再返回当前聊天的数据，避免写进别的聊天
 async function run(label, fn) {
   if (blockedNow()) return;
+
   const token = chatToken();
+    const revision = chatRevision;
   setBusy(true, label);
   lastError = null;
-  render();
+
   try {
+    render();
+
     await fn(() => {
-      if (chatToken() !== token) throw new Error('聊天已经切换，这次生成的内容已丢弃');
+      if (chatRevision !== revision || chatToken() !== token) {
+        throw new Error('聊天已经切换，这次生成的内容已丢弃');
+      }
       return getData();
     }, token);
   } catch (e) {
@@ -7082,7 +7178,12 @@ async function run(label, fn) {
     notify('error', lastError);
   } finally {
     setBusy(false);
-    render();
+
+    try {
+      render();
+    } catch (e) {
+      console.error('[幻境社区] 生成结束后刷新界面失败', e);
+    }
   }
 }
 
@@ -7102,6 +7203,98 @@ function actGenerate() {
     $('#forum_list').scrollTop(0);
   });
 }
+/* ============================== 朋友圈 ============================== */
+
+const MOMENT_RULES = `【朋友圈 · 写法】
+1. 这是熟人之间的生活流，不是论坛帖子，也不是剧情复述：写今天发生的小事、心情、吐槽、路上遇到的、忽然想到的。
+2. 语气像手机里随手打的字：短、口语、可以有情绪和废话，一到三句为主，不要写成小作文。
+3. 严禁动作描写、括号旁白、心理描写。
+4. 发动态、点赞、评论的人只能来自上面的角色资料，或世界书里出现过的名字。不要自己新造人名。
+5. 每条带 1 到 3 个点赞的人、1 到 2 条评论。
+6. 评论要像真的熟人在下面回一句：吐槽、接梗、关心、抬杠都行，不要清一色夸。
+7. 不要提到"模型""提示词""用户"这类词，也不要解释你在做什么。`;
+
+function sanitizeMoment(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const text = str(raw.text);
+  if (!visibleText(text)) return null;
+
+  const author = str(raw.author) || '某人';
+  const ch = getChars().find(c => charName(c) === author) || null;
+
+  return {
+    id: makeId('mo'),
+    author,
+    kind: ch ? 'char' : 'npc',
+    avatarKey: ch ? charKey(ch) : '',
+    text,
+    at: Date.now(),
+    likes: (Array.isArray(raw.likes) ? raw.likes : []).map(str).filter(n => visibleText(n)).slice(0, 6),
+    comments: (Array.isArray(raw.comments) ? raw.comments : [])
+      .filter(c => c && typeof c === 'object' && visibleText(c.text))
+      .slice(0, 4)
+      .map(c => ({ author: str(c.author) || '路人', text: str(c.text) })),
+    isLiked: false,
+  };
+}
+
+async function generateMoments(count = 4) {
+  const ctx = getContext();
+  const config = effConfig();
+  const story = await storyBlock(ctx, config);
+
+  const cast = getChars().slice(0, 6).map(c => {
+    const d = c.data || {};
+    const notes = [
+      macro(d.description) || macro(c.description),
+      macro(d.personality) || macro(c.personality),
+    ].filter(Boolean).join('\n').slice(0, 600);
+    return `${charName(c)}：\n${notes}`;
+  }).join('\n\n');
+
+  const prompt = `你是一个独立运行的"赛博网络社区服务器"，现在负责「朋友圈 / 熟人动态」。
+这是角色和熟人自己的生活流：只有认识的人能看见，不是公开发帖。
+
+${story}
+
+【角色资料 · 可以发动态、点赞、评论的人】
+${cast || '（当前没有角色卡。只能写世界书里出现过的名字；都没有就写一条普通日常）'}
+
+${MOMENT_RULES}
+
+请生成 ${count} 条互不相同的动态，作者分散在不同的人身上。
+只输出 JSON：
+{
+  "moments": [
+    {
+      "author": "发动态的人的名字",
+      "text": "动态正文",
+      "likes": ["点赞的人"],
+      "comments": [ { "author": "评论的人", "text": "一句话评论" } ]
+    }
+  ]
+}`;
+
+  const raw = await callAPI(prompt, 1400, 0.95);
+  const parsed = extractJson(raw, 'object');
+  const arr = Array.isArray(parsed?.moments) ? parsed.moments : (Array.isArray(parsed) ? parsed : []);
+  const list = arr.map(sanitizeMoment).filter(Boolean).slice(0, count + 2);
+  if (!list.length) throw new Error('一条动态都没写出来');
+  return list;
+}
+
+function actMoments() {
+  return run('刷新朋友圈', async (data) => {
+    const list = await generateMoments();
+    const d = data();
+    if (!Array.isArray(d.moments)) d.moments = [];
+    d.moments.push(...list);
+    if (d.moments.length > 120) d.moments = d.moments.slice(-120);
+    saveAll();
+    notify('success', `新增 ${list.length} 条朋友圈`);
+    $('#forum_list').scrollTop(0);
+  });
+}
 
 function actEvent() {
   return run('造事件', async (data) => {
@@ -7113,7 +7306,7 @@ function actEvent() {
     bumpNetworkIssue();
     // ===== EVENT ISSUE END =====
     currentTag = null;
-    currentFilter = 'all';
+    currentFilter = 'forum';
     currentEvent = event.id;
     saveAll();
     notify('success', `「${event.title}」· ${threads.length} 个平台`);
@@ -7148,7 +7341,7 @@ function actNecro(keyword) {
     // ===== NECRO ISSUE END =====
     currentTag = null;
     currentEvent = null;
-    currentFilter = 'all';
+    currentFilter = 'forum';
     saveAll();
     notify('success', '翻出来一个老帖');
     $('#forum_list').scrollTop(0);
@@ -7379,7 +7572,7 @@ function actPostAs(accountId, text, mode) {
 
     currentTag = null;
     currentEvent = null;
-    currentFilter = 'all';
+    currentFilter = 'forum';
     saveAll();
     $('#forum_list').scrollTop(0);
 
@@ -7429,21 +7622,23 @@ async function sendToChar(key, incoming) {
   if (!ch) { notify('warning', '找不到这个角色'); return; }
 
   const token = chatToken();
+  const revision = chatRevision;
   const chat = getChat(key);
   chat.messages.push(incoming.type === 'fwd'
     ? { who: 'fwd', snap: incoming.snap, threadId: incoming.threadId || null, at: Date.now() }
     : { who: 'me', text: incoming.text, ...(incoming.quote ? { quote: incoming.quote } : {}), at: Date.now() });
   saveAll();
 
-  imBusy = true;
+  setImBusy(true);
   $('#char_send').prop('disabled', true).text('…');
   renderCharChat(true);
 
   try {
     const lines = await generateCharReply(ch, incoming);
-    if (chatToken() !== token) { notify('warning', '聊天已经切换，这条回复没有保存'); return; }
+    if (chatRevision !== revision || chatToken() !== token) { notify('warning', '聊天已经切换，这条回复没有保存'); return; }
     const fresh = getChat(key);   // await 之后重新取，不复用旧引用
-    lines.forEach(line => fresh.messages.push({ who: 'them', text: line, at: Date.now() }));
+    const turnId = makeId('turn');
+    lines.forEach(line => fresh.messages.push({ who: 'them', text: line, turnId, at: Date.now() }));
         bumpNetworkIssue();
     // ===== CHAR REPLY ISSUE END =====
     saveAll();
@@ -7451,7 +7646,7 @@ async function sendToChar(key, incoming) {
     console.error('[幻境社区] 角色回复失败', e);
     notify('error', '对方没回：' + (e?.message || e));
   } finally {
-    imBusy = false;
+    setImBusy(false);
     $('#char_send').prop('disabled', false).text('发送');
     renderCharChat();
   }
@@ -7467,17 +7662,27 @@ async function retakeChar() {
 
   retakeLock = true;
   const token = chatToken();
+  const revision = chatRevision;
   let removed = [];
   let incoming = null;
 
   try {
     const chat = getChat(key);
-    while (chat.messages.length && chat.messages.at(-1).who === 'them') removed.push(chat.messages.pop());
+    const tail = chat.messages.at(-1);
+    if (!tail || tail.who !== 'them') return;
+    const batchTurnId = tail.turnId;
+    while (
+      chat.messages.length &&
+      chat.messages.at(-1)?.who === 'them' &&
+      chat.messages.at(-1)?.turnId === batchTurnId
+    ) {
+      removed.push(chat.messages.pop());
+    }
     if (!removed.length) return;
     removed.reverse();   // 恢复原本顺序，失败时按原样放回
 
     const trigger = chat.messages.at(-1);
-    if (!trigger) {
+    if (!trigger || (trigger.who !== 'me' && trigger.who !== 'fwd')) {
       chat.messages.push(...removed);
       notify('warning', '没有可以重新生成的消息');
       renderCharChat();
@@ -7488,7 +7693,7 @@ async function retakeChar() {
       ? { type: 'fwd', snap: trigger.snap, threadId: trigger.threadId }
       : { type: 'text', text: trigger.text, ...(trigger.quote ? { quote: trigger.quote } : {}) };
 
-    imBusy = true;
+    setImBusy(true);
   } finally {
     retakeLock = false;   // 置位完成，之后由 imBusy 接管
   }
@@ -7500,21 +7705,22 @@ async function retakeChar() {
 
   try {
     const lines = await generateCharReply(ch, incoming, true);
-    if (chatToken() !== token) { notify('warning', '聊天已经切换，这次重新生成已丢弃'); return; }
+    if (chatRevision !== revision || chatToken() !== token) { notify('warning', '聊天已经切换，这次重新生成已丢弃'); return; }
     const fresh = getChat(key);
-    lines.forEach(line => fresh.messages.push({ who: 'them', text: line, at: Date.now() }));
+    const turnId = makeId('turn');
+    lines.forEach(line => fresh.messages.push({ who: 'them', text: line, turnId, at: Date.now() }));
         bumpNetworkIssue();
     // ===== CHAR RETAKE ISSUE END =====
     saveAll();
   } catch (e) {
     console.error('[幻境社区] 重新生成失败', e);
-    if (chatToken() === token) {
+    if (chatRevision === revision && chatToken() === token) {
       getChat(key).messages.push(...removed);
       saveAll();
     }
     notify('error', '重新生成失败：' + (e?.message || e));
   } finally {
-    imBusy = false;
+    setImBusy(false);
     $('#char_send').prop('disabled', false);
     renderCharChat();
   }
@@ -7574,6 +7780,7 @@ function openFwdPicker(threadId) {
 async function runAuto(kind) {
   if (!canAutoRun()) return false;
   const token = chatToken();
+  const revision = chatRevision;
 
   try {
     if (kind === 'feed') {
@@ -7581,7 +7788,7 @@ async function runAuto(kind) {
       if ($('#forum_panel').is(':visible')) render();
       try {
         const threads = await generateThreads(null);
-        if (chatToken() !== token) return false;
+        if (chatRevision !== revision || chatToken() !== token) return false;
         getData().threads.push(...threads);
         recordRegularsFromThreads(threads);
         bumpNetworkIssue();
@@ -7599,25 +7806,26 @@ async function runAuto(kind) {
       const ch = chars[Math.floor(Math.random() * chars.length)];
       const key = charKey(ch);
 
-      imBusy = true;
+      setImBusy(true);
       try {
         const lines = await generateCharOpener(ch);
-        if (chatToken() !== token) return false;
+        if (chatRevision !== revision || chatToken() !== token) return false;
         // 消息到的时候你正开着这个人的对话，就不标未读，否则角标清不掉
         const watching = String(activeChar) === String(key)
           && $('#forum_msg_panel').is(':visible')
           && msgTab === 'char'
           && $('#char_chat_view').is(':visible');
         const chat = getChat(key);
+        const turnId = makeId('turn');
         lines.forEach(line => chat.messages.push({
-          who: 'them', text: line, at: Date.now(),
+          who: 'them', text: line, turnId, at: Date.now(),
           ...(watching ? {} : { unread: true }),
         }));
                 bumpNetworkIssue();
         saveAll();
         notify('info', `${charName(ch)} 给你发消息了`);
       } finally {
-        imBusy = false;
+        setImBusy(false);
       }
       return true;
     }
@@ -7631,16 +7839,16 @@ async function runAuto(kind) {
         ? pool[pool.length - 1 - Math.floor(Math.random() * Math.min(5, pool.length))]
         : null;
 
-      imBusy = true;
+      setImBusy(true);
       try {
         const dm = await generateDM(thread);
-        if (chatToken() !== token) return false;
+        if (chatRevision !== revision || chatToken() !== token) return false;
         getData().dms.push(dm);
                 bumpNetworkIssue();
         saveAll();
         notify('info', `${dm.author} 私信了你`);
       } finally {
-        imBusy = false;
+        setImBusy(false);
       }
       return true;
     }
@@ -7650,16 +7858,16 @@ async function runAuto(kind) {
       if (!hunters.length) return false;
       const h = hunters[Math.floor(Math.random() * hunters.length)];
 
-      imBusy = true;
+      setImBusy(true);
       try {
         const mail = await generateHarassMail(h);
-        if (chatToken() !== token) return false;
+        if (chatRevision !== revision || chatToken() !== token) return false;
         getData().mails.push(mail);
                bumpNetworkIssue();
         saveAll();
         notify('info', `${mail.from} 又给你发邮件了`);
       } finally {
-        imBusy = false;
+        setImBusy(false);
       }
       return true;
     }
@@ -9365,6 +9573,7 @@ function bindWindowResize() {
 /* ============================== 事件绑定 ============================== */
 function resetDetachedStore() {
   detachedStore.threads = [];
+  detachedStore.moments = [];
   detachedStore.hidden = [];
   detachedStore.events = [];
   detachedStore.dms = [];
@@ -9670,8 +9879,9 @@ function bindEvents() {
   });
 
   /* ---------- 生成 ---------- */
-  $(document).on('click', '#forum_quick_gen', () => actGenerate());
+  $(document).on('click', '#forum_quick_gen', () => (currentFilter === 'moments' ? actMoments() : actGenerate()));
   $(document).on('click', '#forum_panel .empty-btn.empty-gen', () => actGenerate());
+  $(document).on('click', '#moments_gen', () => actMoments());
   $(document).on('click', '#forum_open_gen', () => { renderBadge(); $('#forum_gen_sheet').css('display', 'flex'); });
   $(document).on('click', '#gen_sheet_close', () => $('#forum_gen_sheet').hide());
   $(document).on('click', '#forum_gen_sheet', function (e) { if (e.target === this) $(this).hide(); });
@@ -9686,7 +9896,13 @@ function bindEvents() {
     $('#forum_gen_sheet').hide();
     actNecro(kw);
   });
-  $(document).on('keydown', '#necro_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#gen_necro').trigger('click'); } });
+  $(document).on('keydown', '#necro_input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#gen_necro').trigger('click');
+  });
 
   $(document).on('click', '#forum_panel .ferment-btn', function (e) {
     e.stopPropagation();
@@ -9820,7 +10036,7 @@ function bindEvents() {
 
   /* ---------- 筛选 ---------- */
   $(document).on('click', '#forum_panel .filter-pill', function () {
-    currentFilter = String($(this).attr('data-filter') || 'all');
+    currentFilter = String($(this).attr('data-filter') || 'forum');
     activeXhsNote = null;
     tipOpenId = null;
     lastTipAmount = 0;
@@ -9857,7 +10073,7 @@ function bindEvents() {
     $('#forum_list').scrollTop(0);
   });
   $(document).on('click', '#forum_panel .empty-btn.filter-clear', () => {
-    currentTag = null; currentEvent = null; currentFilter = 'all';
+    currentTag = null; currentEvent = null; currentFilter = 'forum';
     forumRenderLimit = FORUM_PAGE_SIZE;
     render();
   });
@@ -9884,6 +10100,62 @@ function bindEvents() {
     saveAll();
     $(this).closest('.vote-box').replaceWith(voteHtml(t));
   });
+    /* ---------- 朋友圈：点赞 / 评论 ---------- */
+  $(document).on('click', '#forum_panel .mo-like-btn', function (e) {
+    e.stopPropagation();
+    const id = String($(this).attr('data-id'));
+    const m = (getData().moments || []).find(x => String(x.id) === id);
+    if (!m) return;
+    const me = myAlias();
+    if (!Array.isArray(m.likes)) m.likes = [];
+    if (m.isLiked) {
+      m.likes = m.likes.filter(n => str(n) !== me);
+      m.isLiked = false;
+    } else {
+      if (!m.likes.some(n => str(n) === me)) m.likes.push(me);
+      m.isLiked = true;
+    }
+    saveAll();
+    render();
+  });
+
+  $(document).on('click', '#forum_panel .mo-cmt-btn', function (e) {
+    e.stopPropagation();
+    const id = String($(this).attr('data-id'));
+    momentReplyId = String(momentReplyId) === id ? null : id;
+    momentDraft = '';
+    render();
+    if (momentReplyId) setTimeout(() => $('#forum_panel .mo-reply-input').trigger('focus'), 60);
+  });
+
+  $(document).on('input', '#forum_panel .mo-reply-input', function () { momentDraft = this.value; });
+
+  $(document).on('click', '#forum_panel .mo-reply-send', function (e) {
+    e.stopPropagation();
+    const id = String($(this).attr('data-id'));
+    const text = str($(this).closest('.mo-reply').find('.mo-reply-input').val());
+    if (!text) { notify('warning', '写点什么再发'); return; }
+    const m = (getData().moments || []).find(x => String(x.id) === id);
+    if (!m) return;
+    if (!Array.isArray(m.comments)) m.comments = [];
+    m.comments.push({ author: myAlias(), text });
+    momentReplyId = null;
+    momentDraft = '';
+    saveAll();
+    render();
+  });
+
+  $(document).on('keydown', '#forum_panel .mo-reply-input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $(e.target).closest('.mo-reply').find('.mo-reply-send').trigger('click');
+  });
+
+  $(document).on('click', '#forum_panel .like-btn', function (e) {
+    e.stopPropagation();
+    const t = findThread($(this).attr('data-id'));
 
   /* ---------- 卡片操作 ---------- */
   $(document).on('click', '#forum_panel .like-btn', function (e) {
@@ -10172,7 +10444,15 @@ function bindEvents() {
     $input.val('');
     sendToChar(activeChar, { type: 'text', text, ...(quote ? { quote } : {}) });
   });
-  $(document).on('keydown', '#char_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#char_send').trigger('click'); } });
+  $(document).on('keydown', '#char_input', e => {
+    const nativeEvent = e.originalEvent || e;
+
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+
+    e.preventDefault();
+    $('#char_send').trigger('click');
+  });
   $(document).on('click', '#forum_panel .retake-btn', () => retakeChar());
 
   $(document).on('click', '#char_quote_close', () => {
@@ -10275,16 +10555,17 @@ function bindEvents() {
     if (!dm) return;
 
     const token = chatToken();
+    const revision = chatRevision;
     dm.messages.push({ who: 'me', text, at: Date.now() });
     $input.val('');
     saveAll();
     renderDMChat(true);
 
-    imBusy = true;
+    setImBusy(true);
     $btn.prop('disabled', true).text('…');
     try {
       const reply = await continueDM(dm, text);
-      if (chatToken() !== token) { notify('warning', '聊天已经切换，这条回复没有保存'); return; }
+      if (chatRevision !== revision || chatToken() !== token) { notify('warning', '聊天已经切换，这条回复没有保存'); return; }
       const fresh = getData().dms.find(d => String(d.id) === String(dmId));
       if (fresh) {
         fresh.messages.push({ who: 'them', text: reply, at: Date.now() });
@@ -10293,14 +10574,27 @@ function bindEvents() {
       }
       // ===== DM REPLY ISSUE END =====
     } catch (e) {
+      // 对方没回：撤掉刚发的那条，把文字放回输入框
+      const fresh = getData().dms.find(d => String(d.id) === String(dmId));
+      if (fresh && fresh.messages.length && fresh.messages[fresh.messages.length - 1].who === 'me') {
+        fresh.messages.pop();
+        saveAll();
+      }
+      if (chatToken() === token && !$input.val()) $input.val(text);
       notify('error', '对方没回：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
       $btn.prop('disabled', false).text('发送');
       renderDMChat();
     }
   });
-  $(document).on('keydown', '#dm_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#dm_send').trigger('click'); } });
+  $(document).on('keydown', '#dm_input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#dm_send').trigger('click');
+  });
 
   /* ---------- 邮箱 ---------- */
   $(document).on('click', '#forum_panel .mail-fil', function () {
@@ -10394,8 +10688,8 @@ function bindEvents() {
       if (acc && acc.ownerState !== 'revenge') {
         acc.ownerState = 'revenge';
         saveAll();
-        imBusy = true;
-        try { await doOwnerRevenge(acc); } finally { imBusy = false; if ($('#forum_panel').is(':visible')) render(); }
+        setImBusy(true);
+        try { await doOwnerRevenge(acc); } finally { setImBusy(false); if ($('#forum_panel').is(':visible')) render(); }
       }
     } else {
       notify('success', `拉黑了 ${m.from}，他不会再来了`);
@@ -10416,19 +10710,20 @@ function bindEvents() {
     if (!mail.canReply) { notify('warning', '这封回不了'); return; }
 
     const token = chatToken();
+    const revision = chatRevision;
     if (!Array.isArray(mail.thread)) mail.thread = [];
     mail.thread.push({ who: 'me', text, at: Date.now() });
     $input.val('');
     saveAll();
     renderMailRead(true);
 
-    imBusy = true;
+    setImBusy(true);
     $btn.prop('disabled', true).text('…');
     try {
       if (mail.harasserId) {
         // 骚扰者的回信：模型同时判断你的态度，决定纠缠度走向
         const { reply, _bi, attitude } = await replyHarassMail(mail, text);
-        if (chatToken() !== token) {
+        if (chatRevision !== revision || chatToken() !== token) {
           notify('warning', '聊天已经切换，这封回信没有保存');
           return;
         }
@@ -10467,7 +10762,7 @@ function bindEvents() {
         saveAll();
       } else {
         const reply = await replyMail(mail, text);
-        if (chatToken() !== token) { notify('warning', '聊天已经切换，这封回信没有保存'); return; }
+        if (chatRevision !== revision || chatToken() !== token) { notify('warning', '聊天已经切换，这封回信没有保存'); return; }
         const fresh = getData().mails.find(m => String(m.id) === String(mailId));
         if (fresh) {
           if (!Array.isArray(fresh.thread)) fresh.thread = [];
@@ -10484,29 +10779,43 @@ function bindEvents() {
         }
       }
     } catch (e) {
+      // 对方没回信：撤掉刚发的那条，把文字放回输入框
+      const fresh = getData().mails.find(m => String(m.id) === String(mailId));
+      if (fresh && Array.isArray(fresh.thread) && fresh.thread.length && fresh.thread[fresh.thread.length - 1].who === 'me') {
+        fresh.thread.pop();
+        saveAll();
+      }
+      if (chatToken() === token && !$input.val()) $input.val(text);
       notify('error', '对方没回信：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
       $btn.prop('disabled', false).text('回信');
       renderMailRead();
     }
   });
-  $(document).on('keydown', '#mail_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#mail_send').trigger('click'); } });
+  $(document).on('keydown', '#mail_input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#mail_send').trigger('click');
+  });
 
    $(document).on('click', '#forum_dredge_btn', async function () {
     const $btn = $(this);
     if ($btn.prop('disabled')) return;
     if (blockedNow()) return;
-    imBusy = true;
+    setImBusy(true);
     $btn.prop('disabled', true).text('正在打捞…');
     $('#bottle_message_box').hide();
     activeBottle = null;
     renderBottleChat();
     const token = chatToken();
+    const revision = chatRevision;
     try {
       const roll = rollBottle();
       const res = await generateBottleNote(roll.persona);
-      if (chatToken() !== token) return;
+      if (chatRevision !== revision || chatToken() !== token) return;
       bumpNetworkIssue();
       activeBottle = {
         fish: roll.fish,
@@ -10522,7 +10831,7 @@ function bindEvents() {
     } catch (e) {
       notify('error', '打捞失败：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
       $btn.prop('disabled', false).text('🌊 捞一个瓶子');
     }
   });
@@ -10538,14 +10847,15 @@ function bindEvents() {
     activeBottle = null;
     renderBottleChat();
     const token = chatToken();
+     const revision = chatRevision;
    
-     imBusy = true;
+     setImBusy(true);
     $input.prop('disabled', true);
     $btn.prop('disabled', true).text('漂浮中…');
 
     try {
       const res = await generateBottle(text);
-      if (chatToken() !== token) return;
+      if (chatRevision !== revision || chatToken() !== token) return;
       bumpNetworkIssue();
       $('#bottle_author').text(`—— 来自网友：${res.author}`);
       $('#bottle_text').text(`你扔出的纸条：\n“${text}”\n\n捞到的人回复了你：\n“${res.text}”`);
@@ -10555,12 +10865,18 @@ function bindEvents() {
     } catch (e) {
       notify('error', '扔瓶子失败：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
       $input.prop('disabled', false);
       $btn.prop('disabled', false).text('扔出');
     }
   });
-  $(document).on('keydown', '#forum_bottle_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#forum_throw_btn').trigger('click'); } });
+  $(document).on('keydown', '#forum_bottle_input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#forum_throw_btn').trigger('click');
+  });
 
   /* ---------- 瓶子对话：回复 ---------- */
   $(document).on('click', '#bottle_reply_btn', async function () {
@@ -10578,12 +10894,13 @@ function bindEvents() {
     $input.val('');
     renderBottleChat(true);
 
-    imBusy = true;
+    setImBusy(true);
     $btn.prop('disabled', true).text('…');
     const token = chatToken();
+    const revision = chatRevision;
     try {
       const res = await replyBottleNote(b, text);
-      if (chatToken() !== token) return;
+      if (chatRevision !== revision || chatToken() !== token) return;
       b.messages.push({ who: 'them', text: res.text, at: Date.now() });
 
       if (res.hook) {
@@ -10614,12 +10931,18 @@ function bindEvents() {
       b.turns = Math.max(0, b.turns - 1);
       notify('error', '对方没回：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
       $btn.prop('disabled', false).text('回复');
       renderBottleChat();
     }
   });
-  $(document).on('keydown', '#bottle_reply_input', e => { if (e.key === 'Enter') { e.preventDefault(); $('#bottle_reply_btn').trigger('click'); } });
+  $(document).on('keydown', '#bottle_reply_input', e => {
+    const nativeEvent = e.originalEvent || e;
+    if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#bottle_reply_btn').trigger('click');
+  });
   
     /* ---------- 瓶子对话：拉黑扔回 ---------- */
   $(document).on('click', '#bottle_block_btn', async function () {
@@ -10640,7 +10963,7 @@ function bindEvents() {
       return;
     }
 
-    imBusy = true;
+    setImBusy(true);
     try {
       await settleBottleBreakdown(b);
       b.endNote = '你把瓶子扔回了海里……但他记住了你';
@@ -10649,7 +10972,7 @@ function bindEvents() {
       console.warn('[幻境社区] 破防动作没发出来', e);
       notify('error', '他好像想找你，但没成功：' + (e?.message || e));
     } finally {
-      imBusy = false;
+      setImBusy(false);
     }
   });
   
@@ -10741,7 +11064,7 @@ function bindEvents() {
     const summary = dataSummaryText(data);
     if (!confirm(`确定清空这个聊天的全部内容吗？\n\n${summary}\n\n不可撤销，建议先点「导出备份」。`)) return;
     if (!confirm('最后确认：真的要全部清空吗？')) return;
-    data.threads = []; data.hidden = []; data.events = [];
+    data.threads = []; data.moments = []; data.hidden = []; data.events = [];
     data.dms = []; data.mails = []; data.accounts = []; data.chats = {};
     data.auto = {}; data.crackJobs = []; data.harassers = [];
     data.papers = []; data.paperCount = 0;
@@ -10885,8 +11208,10 @@ function bindChatChange() {
 
     if (types.CHAT_CHANGED) {
       es.on(types.CHAT_CHANGED, () => {
-        currentTag = null; currentEvent = null; currentFilter = 'all';
+              chatRevision += 1;
+        currentTag = null; currentEvent = null;currentFilter = 'forum' ;
         stirOpenId = null; stirDraft = ''; stirAs = '';
+        momentReplyId = null; momentDraft = '';
         activeDM = null; activeChar = null; activeMail = null;
         charQuote = null;
         activeCrack = null; activeOld = null;
@@ -10922,6 +11247,9 @@ function bindChatChange() {
                 divTarget = '';
 
         activeBottle = null;
+        $('#bottle_message_box').stop(true, true).hide();
+        $('#bottle_text, #bottle_author').empty();
+        $('#forum_bottle_input, #bottle_reply_input').val('');
         renderBottleChat();
 
         $('#forum_modal_overlay').hide();
@@ -10957,7 +11285,11 @@ function bindChatChange() {
       });
     }
     if (types.GENERATION_STOPPED) {
-      es.on(types.GENERATION_STOPPED, () => { stGenerating = false; turnArmed = false; });
+      es.on(types.GENERATION_STOPPED, () => {
+        stGenerating = false;
+        turnArmed = false;
+        scheduleAutoDrain();
+      });
     }
 
     if (types.CHARACTER_MESSAGE_RENDERED) {
