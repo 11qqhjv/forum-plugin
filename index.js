@@ -137,6 +137,7 @@ const detachedStore = {
       blockedUsers: [],
   div: { tarot: null, lot: null },
   archive: { entries: [] },
+  momentAvatars: {},
   fan: { works: [] },
 };
 
@@ -625,6 +626,9 @@ function getData() {
     d.fan = { works: [] };
   }
   if (!Array.isArray(d.fan.works)) d.fan.works = [];
+  if (!d.momentAvatars || typeof d.momentAvatars !== 'object' || Array.isArray(d.momentAvatars)) {
+    d.momentAvatars = {};
+  }
 
   if (!d.archive || typeof d.archive !== 'object' || Array.isArray(d.archive)) {
     d.archive = { entries: [] };
@@ -5422,7 +5426,7 @@ ${FAN_CRAFT_RULES}
 ${fanKindRule(plan.kind, targetName, mainName)}
 
 【篇幅与输出要求】
-1. 专注写好这一篇！中文约 900—1400 字（其他语言保持相近阅读量），把场景、动作、对话与情绪写透，不要写成提纲。
+1. 专注写好这一篇！中文约2000—3800 字（其他语言保持相近阅读量），把场景、动作、对话与情绪写透，不要写成提纲。
 2. 评论区示例只列 1 条，实际必须交齐 **4 条**，stance 固定值不得翻译。
 3. 本篇写手笔名不要和这些重复：${avoidAuthors.join('、') || '无'}。
 ${prevAuthors ? `近期出现过的其他写手（可参考避免撞名；梦向之间绝不互踩争宠）：${prevAuthors}\n` : ''}${previousTitles ? `近期标题不要重复：${previousTitles}\n` : ''}4. 只输出合法 JSON，不加代码围栏，字符串换行正确转义。
@@ -5430,7 +5434,7 @@ ${prevAuthors ? `近期出现过的其他写手（可参考避免撞名；梦向
 输出结构：
 ${JSON.stringify(schema, null, 2)}`;
 
-  const raw = await callAPI(prompt, 5200, 0.92);
+  const raw = await callAPI(prompt, 9000, 0.92);
   checkChat();
 
   let parsed;
@@ -6366,9 +6370,10 @@ function cardHtml(t) {
 }
 function momentCardHtml(m) {
   const ch = m.kind === 'char' && m.avatarKey ? findCharByKey(m.avatarKey) : null;
+  const custom = ch ? '' : str(getData().momentAvatars?.[m.author]);
   const face = ch
     ? `<div class="mo-face">${faceInner(ch)}</div>`
-    : `<div class="mo-face mo-face-txt">${initial(m.author)}</div>`;
+    : `<button type="button" class="mo-face mo-face-txt" data-mo-ava="${escapeHtml(m.author)}" title="点一下换头像">${custom ? `<img src="${escapeHtml(custom)}" alt="">` : initial(m.author)}</button>`;
   const likes = Array.isArray(m.likes) ? m.likes.filter(Boolean) : [];
   const comments = Array.isArray(m.comments) ? m.comments.filter(c => c && str(c.text)) : [];
 
@@ -6398,6 +6403,56 @@ function momentCardHtml(m) {
     </div>` : ''}
   </article>`;
 }
+function pickMomentAvatar(name) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.style.display = 'none';
+  document.body.appendChild(input);
+
+  input.addEventListener('change', () => {
+    const file = input.files && input.files[0];
+    input.remove();
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onerror = () => notify('error', '读图失败');
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => notify('error', '这张图读不出来');
+      img.onload = () => {
+        try {
+          const size = 128;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const c2d = canvas.getContext('2d');
+          const side = Math.min(img.width, img.height);
+          c2d.drawImage(
+            img,
+            (img.width - side) / 2, (img.height - side) / 2, side, side,
+            0, 0, size, size
+          );
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+          const d = getData();
+          if (!d.momentAvatars || typeof d.momentAvatars !== 'object') d.momentAvatars = {};
+          d.momentAvatars[name] = dataUrl;
+          saveAll();
+          render();
+          notify('success', `已给 ${name} 换好头像`);
+        } catch (e) {
+          notify('error', '换头像失败：' + (e?.message || e));
+        }
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+
+  input.click();
+}
+
 
 function renderMoments(data = getData()) {
   const $list = $('#forum_list');
@@ -6433,6 +6488,8 @@ function render() {
   $('#forum_panel .filter-pill').removeClass('active');
   $(`#forum_panel .filter-pill[data-filter="${currentFilter}"]`).addClass('active');
   renderBadge(data);
+
+  if (networkModule === 'archive' && $('#forum_panel').is(':visible')) renderArchive();
 
   if (currentFilter === 'moments') { renderMoments(data); return; }
 
@@ -8214,6 +8271,7 @@ function actArchive() {
     d.archive.entries.push(...list);
 
     saveAll();
+    syncArchivePrompt();
     notify('success', `整理了 ${list.length} 条档案`);
     renderArchiveCover(d);
   });
@@ -8243,12 +8301,42 @@ function archiveCardHtml(e) {
   </article>`;
 }
 
+function archivePromptText(d = getData()) {
+  const list = Array.isArray(d.archive?.entries) ? d.archive.entries : [];
+  if (!list.length) return '';
+  const lines = list.slice(-20).map(e => {
+    const kind = AR_KINDS[e.kind] || '记录';
+    const title = str(e.title);
+    return `· [${kind}] ${title ? title + '：' : ''}${str(e.text)}`;
+  }).join('\n');
+  return `【故事档案 · 已经发生过的事（仅供保持连贯，不要照抄或复述）】
+${lines}`;
+}
+
+function syncArchivePrompt() {
+  try {
+    const ctx = getContext();
+    const fn = ctx?.setExtensionPrompt || script.setExtensionPrompt;
+    if (typeof fn !== 'function') return;
+    const d = getData();
+    const text = d.archive?.inject ? archivePromptText(d) : '';
+    fn('forum_archive', text, 1, 2, false, 0);
+  } catch (e) {
+    console.warn('[幻境社区] 注入档案失败', e);
+  }
+}
+
 function renderArchive() {
   if (!$('#forum_archive_view').length) return;
   const $list = $('#ar_list');
   if (!$list.length) return;
 
-  $('#ar_refresh').prop('disabled', !!busy).text(busy ? '整理中…' : '↻ 整理近期');
+  $('#ar_inject').prop('checked', !!getData().archive?.inject);
+
+  $('#ar_refresh')
+    .prop('disabled', !!busy)
+    .find('i').toggleClass('fa-spin', !!busy);
+  $('#ar_refresh span').text(busy ? '整理中…' : '整理近期');
 
   $('#forum_archive_view .ar-tab').removeClass('active');
   $(`#forum_archive_view .ar-tab[data-kind="${arFilter}"]`).addClass('active');
@@ -8356,11 +8444,18 @@ function renderFanRead(work) {
     <div class="fan-prose">${forumTextHtml(work, 'content')}</div>
   `);
 
+  const STANCE_LABEL = { support: '支持', craft: '聊文笔', opposed: '反对' };
   const comments = Array.isArray(work.comments) ? work.comments : [];
   $('#fan_comment_count').text(comments.length);
   $('#fan_comments').html(comments.map(c => `
     <div class="fan-comment">
-      <div class="fan-comment-author" dir="auto">${escapeHtml(c.author)}</div>
+      <div class="fan-comment-head">
+        <span class="fan-comment-ava">${initial(c.author)}</span>
+        <div class="fan-comment-who">
+          <b class="fan-comment-author" dir="auto">${escapeHtml(c.author)}</b>
+          ${STANCE_LABEL[c.stance] ? `<span class="fan-stance ${escapeHtml(c.stance)}">${STANCE_LABEL[c.stance]}</span>` : ''}
+        </div>
+      </div>
       <div class="fan-comment-content">${forumTextHtml(c, 'content')}</div>
     </div>
   `).join(''));
@@ -9230,6 +9325,7 @@ function openPanel() {
 
   ensureMailAddr();
   normalize(getData());
+  syncArchivePrompt();
   applySavedGeometry();
 
   communicationReturn = 'cover';
@@ -9718,6 +9814,15 @@ function bindEvents() {
     /* ---------- 档案室 ---------- */
   $(document).on('click', '#ar_refresh', () => actArchive());
 
+  $(document).on('change', '#ar_inject', function () {
+    const d = getData();
+    if (!d.archive || typeof d.archive !== 'object') d.archive = { entries: [] };
+    d.archive.inject = !!this.checked;
+    saveAll();
+    syncArchivePrompt();
+    notify('info', this.checked ? '档案已注入正文' : '已取消注入');
+  });
+
   $(document).on('submit', '#ar_add_form', function (e) {
     e.preventDefault();
     const text = str($('#ar_add_input').val());
@@ -9735,6 +9840,7 @@ function bindEvents() {
     });
     $('#ar_add_input').val('');
     saveAll();
+    syncArchivePrompt();
     renderArchive();
     renderArchiveCover(d);
     notify('success', '记下了');
@@ -9751,6 +9857,7 @@ function bindEvents() {
     const snap = list[idx];
     list.splice(idx, 1);
     saveAll();
+    syncArchivePrompt();
     renderArchive();
     renderArchiveCover(d);
     showUndo('已删除一条档案', () => {
@@ -9773,6 +9880,7 @@ function bindEvents() {
     if (!item) return;
     item.done = !item.done;
     saveAll();
+    syncArchivePrompt();
     renderArchive();
   });
 
@@ -9799,6 +9907,12 @@ function bindEvents() {
     saveAll();
     render();
   });
+  $(document).on('click', '#forum_panel .mo-face[data-mo-ava]', function (e) {
+    e.stopPropagation();
+    const name = String($(this).attr('data-mo-ava'));
+    if (name) pickMomentAvatar(name);
+  });
+
 
   $(document).on('click', '#forum_panel .mo-cmt-btn', function (e) {
     e.stopPropagation();
@@ -10744,6 +10858,7 @@ function bindEvents() {
     if (!confirm(`确定清空这个聊天的全部内容吗？\n\n${summary}\n\n不可撤销，建议先点「导出备份」。`)) return;
     if (!confirm('最后确认：真的要全部清空吗？')) return;
     data.threads = []; data.moments = []; data.hidden = []; data.events = [];
+    data.momentAvatars = {};
     data.dms = []; data.mails = []; data.accounts = []; data.chats = {};
     data.auto = {}; data.crackJobs = []; data.harassers = [];
     data.papers = []; data.paperCount = 0;
@@ -10908,6 +11023,7 @@ function bindChatChange() {
         fanRenderLimit = FAN_PAGE_SIZE;
         listScroll = { mail: 0, dm: 0, char: 0 };
         clearUndo();
+        syncArchivePrompt();
                 activeXhsNote = null;
         xhsScroll = 0;
         tipOpenId = null;

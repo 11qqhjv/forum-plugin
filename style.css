@@ -4904,6 +4904,7 @@
 
 #forum_panel .ar-primary {
   margin-left: auto; flex: 0 0 auto; min-height: 36px;
+  display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 12px; border: 1px solid var(--rule); border-radius: 4px;
   background: var(--card); color: var(--ink);
   font-size: 12px; font-weight: 700; cursor: pointer;
@@ -4937,3 +4938,124 @@
   font-size: 11.5px; cursor: pointer;
 }
 #forum_panel .ar-done-btn.on { border-color: #1f7a45; color: #1f7a45; background: #e7f6ec; }
+
+#forum_panel .ar-inject {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 18px; border-bottom: 1px solid var(--rule-soft);
+  font-size: 12px; color: var(--ink-2); cursor: pointer;
+  flex: 0 0 auto;
+}
+#forum_panel .ar-inject input { margin: 0; }
+
+/* ==================== 同人 · 改版 ==================== */
+#forum_panel #forum_fanworks_view { background: #f4f4f8; }
+
+#forum_panel .fan-read-tools {
+  position: sticky; top: 0; z-index: 3;
+  margin: 0 0 12px; padding: 8px 0;
+  background: transparent; border-bottom: 0;
+}
+#forum_panel .fan-read-tools .fan-tool {
+  min-height: 32px; padding: 4px 12px;
+  border: 1px solid var(--rule); border-radius: 999px;
+  background: #fff; color: var(--ink-2);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+#forum_panel .fan-read-tools .fan-tool:hover,
+#forum_panel .fan-read-tools .fan-tool.active {
+  border-color: var(--accent); color: var(--accent-ink);
+}
+#forum_panel .fan-read-tools .fan-danger { color: var(--c-xhs); }
+
+#forum_panel #fan_read_body {
+  background: #fff;
+  border: 1px solid rgba(23, 23, 28, .06);
+  border-radius: 16px;
+  padding: 20px 18px 24px;
+  box-shadow: 0 1px 2px rgba(23, 23, 28, .04), 0 10px 24px rgba(23, 23, 28, .06);
+}
+
+#forum_panel #fan_read_body .fan-kicker {
+  display: inline-block;
+  padding: 3px 10px; border-radius: 999px;
+  background: rgba(91, 69, 240, .09); color: var(--accent-ink);
+  font-family: var(--f-mono); font-size: 10px; font-weight: 700; letter-spacing: .04em;
+  opacity: 1;
+}
+
+#forum_panel #fan_read_body .fan-work-title {
+  margin: 14px 0 8px;
+  font-family: var(--f-serif); font-size: 24px; line-height: 1.45; color: var(--ink);
+}
+#forum_panel #fan_read_body .fan-meta { color: var(--ink-3); font-size: 12px; opacity: 1; }
+#forum_panel #fan_read_body .fan-pair {
+  display: inline-block; margin-top: 10px;
+  padding: 3px 10px; border-radius: 999px;
+  background: rgba(91, 69, 240, .08); color: var(--accent-ink);
+  font-size: 12px; font-weight: 700;
+}
+#forum_panel #fan_read_body .fan-original {
+  margin-top: 8px; padding: 8px 10px;
+  border-radius: 8px; background: #f6f6fa;
+  color: var(--ink-3); font-size: 11.5px; line-height: 1.7; opacity: 1;
+}
+#forum_panel #fan_read_body .fan-tags { margin-top: 12px; gap: 6px; }
+#forum_panel #fan_read_body .fan-tags span {
+  padding: 3px 10px; border: 0; border-radius: 999px;
+  background: #f1f1f6; color: var(--ink-3); font-size: 11px;
+}
+#forum_panel #fan_read_body .fan-summary {
+  margin-top: 16px; padding: 12px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: #f7f6ff; color: var(--ink-2);
+  font-size: 13px; line-height: 1.8;
+}
+#forum_panel #fan_read_body .fan-prose {
+  margin: 20px 0 4px;
+  font-family: var(--f-serif);
+  font-size: 15.5px; line-height: 2.05; color: var(--ink);
+}
+
+/* 读者留言 · 卡片 */
+#forum_panel .fan-comments { margin-top: 26px; border-top: 0; padding-top: 0; }
+#forum_panel .fan-section-head {
+  margin: 0 0 12px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+#forum_panel .fan-comment {
+  margin-bottom: 10px; padding: 12px 14px;
+  border: 1px solid rgba(23, 23, 28, .06); border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(23, 23, 28, .03);
+}
+#forum_panel .fan-comment:last-child { margin-bottom: 0; }
+#forum_panel .fan-comment-head { display: flex; align-items: center; gap: 9px; }
+#forum_panel .fan-comment-ava {
+  display: flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%;
+  background: linear-gradient(135deg, #7d6ef7, #5b45f0);
+  color: #fff; font-size: 12px; font-weight: 700;
+}
+#forum_panel .fan-comment:nth-child(3n+2) .fan-comment-ava { background: linear-gradient(135deg, #ff9f6b, #f0703c); }
+#forum_panel .fan-comment:nth-child(3n+3) .fan-comment-ava { background: linear-gradient(135deg, #4fc3f7, #2f8fd6); }
+#forum_panel .fan-comment-who { min-width: 0; display: flex; align-items: center; gap: 6px; }
+#forum_panel .fan-comment-author { font-size: 12.5px; font-weight: 700; color: var(--ink); }
+#forum_panel .fan-stance {
+  padding: 1px 7px; border-radius: 999px;
+  background: #f1f1f6; color: var(--ink-3);
+  font-size: 10px; font-weight: 700;
+}
+#forum_panel .fan-stance.support { background: rgba(91, 69, 240, .10); color: var(--accent-ink); }
+#forum_panel .fan-stance.craft { background: rgba(27, 127, 207, .12); color: #1b7fcf; }
+#forum_panel .fan-stance.opposed { background: rgba(224, 48, 96, .12); color: #d02f5c; }
+#forum_panel .fan-comment-content {
+  margin-top: 8px; padding-left: 39px;
+  color: var(--ink-2); font-size: 13px; line-height: 1.8;
+}
+
+#forum_panel button.mo-face {
+  border: 0; padding: 0; cursor: pointer;
+  font-family: inherit;
+}
+#forum_panel button.mo-face:hover { filter: brightness(1.08); }

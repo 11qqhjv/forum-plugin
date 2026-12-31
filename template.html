@@ -296,7 +296,9 @@
         <i class="fa-solid fa-arrow-left"></i>
       </button>
       <h2>档案室</h2>
-      <button type="button" class="ar-primary" id="ar_refresh" title="整理近期剧情">↻ 整理近期</button>
+      <button type="button" class="ar-primary" id="ar_refresh" title="整理近期剧情">
+        <i class="fa-solid fa-rotate-right"></i><span>整理近期</span>
+      </button>
     </div>
 
     <div class="ar-tabs" id="ar_tabs">
@@ -306,6 +308,11 @@
       <div class="ar-tab" data-kind="foreshadow">伏笔</div>
       <div class="ar-tab" data-kind="note">批注</div>
     </div>
+
+    <label class="ar-inject">
+      <input type="checkbox" id="ar_inject">
+      <span>把档案注入正文（写正文时模型能看到这些）</span>
+    </label>
 
     <div class="ar-scroll" id="ar_list"></div>
 
