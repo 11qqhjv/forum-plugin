@@ -9,7 +9,7 @@ const PLATFORMS = ['forum', 'tieba', 'weibo', 'xhs'];
 const PLATFORM_NAMES = { forum: '论坛', tieba: '贴吧', weibo: '微博', xhs: '小红书' };
 const STAGE_NAMES = ['初现', '回应', '爆料', '退潮'];
 const MAIL_KINDS = { letter: '来信', system: '通知', spam: '垃圾', harass: '骚扰' };
-const AUTO_KINDS = ['feed', 'char', 'dm', 'harass'];
+const AUTO_KINDS = ['feed', 'char', 'dm', 'harass', 'moment'];
 const TIER_NAMES = { dormant: '休眠号', normal: '普通号', active: '活跃号' };
 const OWNER_NAMES = { unaware: '没察觉', suspicious: '起疑', hunting: '找上你', revenge: '报复' };
 const HARASS_KINDS = { scammer: '圈钱主播', romancer: '网恋哥哥', fanatic: '狂热网友', owner: '号主' };
@@ -39,7 +39,7 @@ const defaultConfig = {
   genCount: 2, distance: 0, alias: '', mailAddr: '',
   postCount: 3, replyCount: 2, stirCount: 3,
   charUseST: false, cap: 150,
-  autoFeed: 0, autoChar: 0, autoDM: 0, autoHarass: 0,   // 0 表示不开
+    autoFeed: 0, autoChar: 0, autoDM: 0, autoHarass: 0, autoMoment: 0, // 0 表示不开
   divReadStory: false,    // 占卜解读是否贴合正文
 };
 
@@ -50,7 +50,8 @@ let stirOpenId = null;
 let stirDraft = ''; 
 let stirAs = '';
 let momentReplyId = null; 
-let momentDraft = '';           // 带节奏时选的身份（账号 id，空表示用自己的小号）
+let momentDraft = '';
+let arFilter = 'all';  // 带节奏时选的身份（账号 id，空表示用自己的小号）
 let busy = false;
 let busyLabel = '';
 let imBusy = false;
@@ -81,20 +82,7 @@ const fanUI = {
   job: null,
   shelfTop: 0,
 };
-const ST_KINDS = {
-  person: '单人',
-  cp: 'CP',
-  group: '团体',
-  topic: '主题',
-};
-const stUI = {
-  activeId: null,
-  tab: 'all',
-  filter: 'all',
-  mode: 'daily',
-  status: '',
-  error: '',
-};
+
 // ===== JS STATE END =====
 let uidSeq = 0;
 let sessionAlias = '';
@@ -148,7 +136,7 @@ const detachedStore = {
     weibo: { topics: {}, tipsTotal: 0 },
       blockedUsers: [],
   div: { tarot: null, lot: null },
-    supertopics: { list: [], posts: [] },
+  archive: { entries: [] },
   fan: { works: [] },
 };
 
@@ -580,6 +568,7 @@ function autoOf(config) {
     char: clampInt(c.autoChar, 0, 99, 0),
     dm: clampInt(c.autoDM, 0, 99, 0),
     harass: clampInt(c.autoHarass, 0, 99, 0),
+    moment: clampInt(c.autoMoment, 0, 99, 0),
   };
 }
 
@@ -636,11 +625,11 @@ function getData() {
     d.fan = { works: [] };
   }
   if (!Array.isArray(d.fan.works)) d.fan.works = [];
-    if (!d.supertopics || typeof d.supertopics !== 'object' || Array.isArray(d.supertopics)) {
-    d.supertopics = { list: [], posts: [] };
+
+  if (!d.archive || typeof d.archive !== 'object' || Array.isArray(d.archive)) {
+    d.archive = { entries: [] };
   }
-  if (!Array.isArray(d.supertopics.list)) d.supertopics.list = [];
-  if (!Array.isArray(d.supertopics.posts)) d.supertopics.posts = [];
+  if (!Array.isArray(d.archive.entries)) d.archive.entries = [];
 
   return d;
 }
@@ -995,8 +984,6 @@ function dataSummaryText(obj) {
     `私信 ${count(obj?.dms)} 段`,
     `报纸 ${count(obj?.papers)} 期`,
     `同人 ${count(obj?.fan?.works)} 篇`,
-        `超话 ${count(obj?.supertopics?.list)} 个`,
-    `超话帖 ${count(obj?.supertopics?.posts)} 条`,
     `账号 ${count(obj?.accounts)} 个`,
     `常驻网友 ${count(obj?.regulars)} 位`,
     `角色对话 ${chatMsgs} 条`,
@@ -1020,7 +1007,6 @@ function exportData() {
             blockedUsers: d.blockedUsers,
     div: d.div,
     fan: d.fan,
-        supertopics: d.supertopics,
   };
   try {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -1158,40 +1144,7 @@ async function importData(file) {
       });
       d.weibo.tipsTotal = Math.max(Number(d.weibo.tipsTotal) || 0, Number(payload.weibo.tipsTotal) || 0);
     }
-        // 超话按名称合并，并把导入帖子的 topicId 映射到合并后的超话 id
-    if (payload.supertopics && typeof payload.supertopics === 'object') {
-      const idMap = new Map();
-      const inList = Array.isArray(payload.supertopics.list) ? payload.supertopics.list : [];
-      inList.forEach(t => {
-        if (!t || typeof t !== 'object' || !str(t.name)) return;
-        const nameKey = normalizeStName(t.name).toLowerCase();
-        const exist = d.supertopics.list.find(x => normalizeStName(x?.name).toLowerCase() === nameKey);
-        if (exist) {
-          exist.follow = !!exist.follow || !!t.follow;
-          if (str(t.lastCheck) >= str(exist.lastCheck)) {
-            exist.lastCheck = str(t.lastCheck);
-            exist.streak = Math.max(clampInt(exist.streak, 0, 9999, 0), clampInt(t.streak, 0, 9999, 0));
-          }
-          if (t.id) idMap.set(String(t.id), exist.id);
-        } else {
-          const newId = str(t.id) && !d.supertopics.list.some(x => String(x?.id) === String(t.id))
-            ? String(t.id)
-            : makeId('st');
-          d.supertopics.list.push({ ...t, id: newId });
-          if (t.id) idMap.set(String(t.id), newId);
-        }
-      });
-      const haveStPost = new Set(d.supertopics.posts.map(p => String(p?.id || '')).filter(Boolean));
-      const inPosts = Array.isArray(payload.supertopics.posts) ? payload.supertopics.posts : [];
-      inPosts.forEach(p => {
-        if (!p || typeof p !== 'object') return;
-        const mapped = idMap.get(String(p.topicId));
-        if (!mapped) return;
-        const pid = str(p.id) && !haveStPost.has(String(p.id)) ? String(p.id) : makeId('stp');
-        haveStPost.add(pid);
-        d.supertopics.posts.push({ ...p, id: pid, topicId: mapped });
-      });
-    }
+        
             // 拉黑名单按网名去重合并
     (Array.isArray(payload.blockedUsers) ? payload.blockedUsers : []).forEach(name => {
       const n = str(name);
@@ -1241,12 +1194,6 @@ async function importData(file) {
       ? payload.blockedUsers.map(str).filter(Boolean)
       : [];
             d.fan = { works: inFan };
-                d.supertopics = (payload.supertopics && typeof payload.supertopics === 'object' && !Array.isArray(payload.supertopics))
-      ? {
-          list: Array.isArray(payload.supertopics.list) ? payload.supertopics.list : [],
-          posts: Array.isArray(payload.supertopics.posts) ? payload.supertopics.posts : [],
-        }
-      : { list: [], posts: [] };
     d.div = (payload.div && typeof payload.div === 'object')
       ? payload.div
       : { tarot: null, lot: null };
@@ -1780,6 +1727,8 @@ ${JSON.stringify(localSample)}`;
         ? paperBilingualRule(language)
         : format === 'fan'
           ? fanBilingualRule(language)
+          : format === 'moment'
+            ? momentBilingualRule(language)
           : isChinese
     ? `目标语言是中文：只输出中文，不要重复附加中文译文。`
     : `【双语显示规则】
@@ -3190,7 +3139,7 @@ function sanitizeSlots(raw, want, optN) {
 async function generateCrackTarget() {
   const ctx = getContext();
   const config = effConfig();
-  const story = await storyBlock(ctx, config);
+  const story = await storyBlock(ctx, config, 'moment');
   const have = getData().accounts.map(a => a.handle).filter(Boolean);
   const roll = Math.random();
   const tier = roll < 0.3 ? 'dormant' : roll < 0.82 ? 'normal' : 'active';
@@ -5099,6 +5048,29 @@ ${knownForeign ? '【FAN_ZH_REQUIRED】' : ''}
 5. 人名、固定笔名与角色名保持原样，不擅自改名。`;
 }
 
+function momentBilingualRule(language) {
+  const knownForeign = !!language && !/中文/.test(language);
+  return `
+【MOMENT_TEXT_V1】
+${knownForeign ? '【MOMENT_ZH_REQUIRED】' : ''}
+本次朋友圈使用结构化双语格式（上述标记不要写进输出）。
+
+【需要改成分段数组的字段】
+- 每条动态的 text
+- 每条评论的 text
+
+格式统一为：
+[
+  { "src": "原文", "zh": "对应的简体中文译文" }
+]
+
+1. 目标语言不是中文时，每段 zh 必须提供忠实自然的简体中文译文；目标是简体或繁体中文时，zh 一律填 ""。
+2. 原文与译文必须一一对应，不要先写完外语再集中翻译。
+3. src 里不夹带中文对照括号；zh 不加"译文："前缀或外层括号。
+4. author 和 likes 里的人名保持原字符串，不要改成 src/zh 对象。
+5. 人名保持原样，不擅自改名。`;
+}
+
 async function fanSourceBlock(ctx, config, targetName, chars) {
   const chat = (Array.isArray(ctx.chat) ? ctx.chat : [])
     .filter(m => m && !m.is_system)
@@ -6405,13 +6377,13 @@ function momentCardHtml(m) {
       ${face}
       <div class="mo-who">
         <b>${escapeHtml(m.author || '某人')}</b>
-        <span>${escapeHtml(timeAgo(m.at))}${m.kind === 'npc' ? ' · 世界书里的熟人' : ''}</span>
+        <span>${escapeHtml(timeAgo(m.at))}</span>
       </div>
     </div>
-    <div class="mo-text">${escapeHtml(m.text)}</div>
+    <div class="mo-text">${forumTextHtml(m, 'text')}</div>
     ${likes.length ? `<div class="mo-likes"><i class="fa-solid fa-heart"></i><span>${escapeHtml(likes.join('、'))}</span></div>` : ''}
     ${comments.length ? `<div class="mo-comments">${comments.map(c =>
-      `<div class="mo-comment"><b>${escapeHtml(c.author || '路人')}</b>${escapeHtml(c.text)}</div>`).join('')}</div>` : ''}
+      `<div class="mo-comment"><b>${escapeHtml(c.author || '路人')}</b>${forumTextHtml(c, 'text')}</div>`).join('')}</div>` : ''}
     <div class="mo-bar">
       <button type="button" class="mo-like-btn${m.isLiked ? ' liked' : ''}" data-id="${escapeHtml(m.id)}">
         <i class="${m.isLiked ? 'fa-solid' : 'fa-regular'} fa-heart"></i> 赞${likes.length ? ` ${likes.length}` : ''}
@@ -7209,33 +7181,52 @@ const MOMENT_RULES = `【朋友圈 · 写法】
 1. 这是熟人之间的生活流，不是论坛帖子，也不是剧情复述：写今天发生的小事、心情、吐槽、路上遇到的、忽然想到的。
 2. 语气像手机里随手打的字：短、口语、可以有情绪和废话，一到三句为主，不要写成小作文。
 3. 严禁动作描写、括号旁白、心理描写。
-4. 发动态、点赞、评论的人只能来自上面的角色资料，或世界书里出现过的名字。不要自己新造人名。
+4. 发动态、点赞、评论的人只能来自上面的角色资料，或世界书里出现过的名字。不要自己新造人名，也不要把「用户」本人写进作者、点赞或评论里。
 5. 每条带 1 到 3 个点赞的人、1 到 2 条评论。
 6. 评论要像真的熟人在下面回一句：吐槽、接梗、关心、抬杠都行，不要清一色夸。
 7. 不要提到"模型""提示词""用户"这类词，也不要解释你在做什么。`;
 
-function sanitizeMoment(raw) {
+function sanitizeMoment(raw, requireZh = false) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const text = str(raw.text);
-  if (!visibleText(text)) return null;
 
   const author = str(raw.author) || '某人';
+  const me = [userName(), myAlias()].map(str).filter(Boolean);
+  if (me.includes(author)) return null;      // 用户本人不发动态
+
+  let f;
+  try { f = fanBiTextFields(raw, ['text'], requireZh); } catch (e) { return null; }
+  if (!visibleText(f.text)) return null;
+
   const ch = getChars().find(c => charName(c) === author) || null;
 
-  return {
+  const comments = (Array.isArray(raw.comments) ? raw.comments : [])
+    .filter(c => c && typeof c === 'object' && !me.includes(str(c.author)))
+    .slice(0, 4)
+    .map(c => {
+      let cf;
+      try { cf = fanBiTextFields(c, ['text'], requireZh); } catch (e) { return null; }
+      if (!visibleText(cf.text)) return null;
+      return {
+        author: str(c.author) || '路人',
+        text: cf.text,
+        ...(cf._bi ? { _bi: cf._bi } : {}),
+      };
+    })
+    .filter(Boolean);
+
+  const out = {
     id: makeId('mo'),
     author,
     kind: ch ? 'char' : 'npc',
     avatarKey: ch ? charKey(ch) : '',
-    text,
+    text: f.text,
     at: Date.now(),
-    likes: (Array.isArray(raw.likes) ? raw.likes : []).map(str).filter(n => visibleText(n)).slice(0, 6),
-    comments: (Array.isArray(raw.comments) ? raw.comments : [])
-      .filter(c => c && typeof c === 'object' && visibleText(c.text))
-      .slice(0, 4)
-      .map(c => ({ author: str(c.author) || '路人', text: str(c.text) })),
+    likes: (Array.isArray(raw.likes) ? raw.likes : []).map(str).filter(n => visibleText(n) && !me.includes(n)).slice(0, 6),
+    comments,
     isLiked: false,
   };
+  if (f._bi) out._bi = f._bi;
+  return out;
 }
 
 async function generateMoments(count = 4) {
@@ -7268,9 +7259,11 @@ ${MOMENT_RULES}
   "moments": [
     {
       "author": "发动态的人的名字",
-      "text": "动态正文",
+      "text": [ { "src": "动态正文原文", "zh": "对应的简体中文译文" } ],
       "likes": ["点赞的人"],
-      "comments": [ { "author": "评论的人", "text": "一句话评论" } ]
+      "comments": [
+        { "author": "评论的人", "text": [ { "src": "评论原文", "zh": "对应的简体中文译文" } ] }
+      ]
     }
   ]
 }`;
@@ -7278,7 +7271,8 @@ ${MOMENT_RULES}
   const raw = await callAPI(prompt, 1400, 0.95);
   const parsed = extractJson(raw, 'object');
   const arr = Array.isArray(parsed?.moments) ? parsed.moments : (Array.isArray(parsed) ? parsed : []);
-  const list = arr.map(sanitizeMoment).filter(Boolean).slice(0, count + 2);
+  const requireZh = String(prompt).includes('【MOMENT_ZH_REQUIRED】');
+  const list = arr.map(r => sanitizeMoment(r, requireZh)).filter(Boolean).slice(0, count + 2);
   if (!list.length) throw new Error('一条动态都没写出来');
   return list;
 }
@@ -7871,6 +7865,23 @@ async function runAuto(kind) {
       }
       return true;
     }
+
+    if (kind === 'moment') {
+      setImBusy(true);
+      try {
+        const list = await generateMoments();
+        if (chatRevision !== revision || chatToken() !== token) return false;
+        const d = getData();
+        if (!Array.isArray(d.moments)) d.moments = [];
+        d.moments.push(...list);
+        if (d.moments.length > 120) d.moments = d.moments.slice(-120);
+        saveAll();
+        notify('info', `朋友圈更新了 ${list.length} 条`);
+      } finally {
+        setImBusy(false);
+      }
+      return true;
+    }
   } catch (e) {
     console.warn(`[幻境社区] 自动任务 ${kind} 没跑成`, e);
     return false;
@@ -7916,7 +7927,7 @@ function onCharTurn(messageId) {
   }
 
   const auto = autoOf();
-  if (!auto.feed && !auto.char && !auto.dm && !auto.harass) return;
+  if (!auto.feed && !auto.char && !auto.dm && !auto.harass && !auto.moment) return;
 
   const c = getCounters();
   let queued = false;
@@ -8091,12 +8102,172 @@ function renderCover(data = getData()) {
   } else {
     $('#cover_div_preview').text('牌面还很安静');
   }
-  renderSuperTopicCover(d);
+  renderArchiveCover(d);
   const unread = unreadDM(d) + unreadMail(d) + unreadChar(d);
   $('#cover_unread')
     .text(unread > 99 ? '99+' : unread)
     .toggle(unread > 0);
 }
+
+/* ============================== 档案室 ============================== */
+
+function renderArchiveCover(data = getData()) {
+  const list = Array.isArray(data.archive?.entries) ? data.archive.entries : [];
+  const counts = { scene: 0, relation: 0, foreshadow: 0, note: 0 };
+  list.forEach(e => { if (e && counts[e.kind] !== undefined) counts[e.kind] += 1; });
+
+  const latest = list[list.length - 1];
+  $('#cover_ar_preview').text(latest
+    ? (str(latest.title) || str(latest.text).slice(0, 24))
+    : '还没有整理过故事');
+  $('#cover_ar_meta').text(list.length
+    ? `${list.length} 条 · 名场面 ${counts.scene} · 伏笔 ${counts.foreshadow}`
+    : '名场面 · 关系 · 伏笔 · 批注');
+}
+
+async function archiveSourceBlock(ctx, config) {
+  const chars = getChars();
+  const cast = chars.slice(0, 8).map(c => {
+    const d = c.data || {};
+    const notes = [
+      macro(d.description) || macro(c.description),
+      macro(d.personality) || macro(c.personality),
+    ].filter(Boolean).join('\n').slice(0, 600);
+    return `${charName(c)}：\n${notes}`;
+  }).join('\n\n');
+
+  const chat = recentChat(ctx, 12);
+  const persona = personaText(ctx).slice(0, 1200);
+  const wi = config.readWorld ? (await worldBlock(ctx)).slice(0, 1500) : '';
+
+  return [
+    cast ? `【角色资料】\n${cast}` : '',
+    persona ? `【用户人设】${userName()}：\n${persona}` : '',
+    config.customPrompt ? `【世界观设定】\n${str(config.customPrompt).slice(0, 1200)}` : '',
+    wi ? `【世界书】\n${wi}` : '',
+    chat ? `【最近的正文】\n${chat}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+const ARCHIVE_RULES = `【档案室 · 整理规则】
+1. 只记录**已经发生过**的事，不要预测、不要编造正文里没有的情节。
+2. 每条只讲一件事，用简体中文，一两句话说清楚。
+3. 类型只有三种：
+   - scene：名场面 —— 有画面感、值得记住的关键一幕
+   - relation：关系变化 —— 两个人之间的距离变了（靠近 / 疏远 / 挑明 / 决裂等）
+   - foreshadow：伏笔 —— 埋下但还没揭开的细节、暗示、反常之处
+4. "title" 是 6 到 14 字的短标题，不要写成句子；"text" 30 到 80 字。
+5. 至少 1 条 scene、1 条 foreshadow；总数 3 到 6 条。
+6. 不要和已有条目重复。`;
+
+function sanitizeArchiveEntry(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const text = str(raw.text);
+  if (!visibleText(text)) return null;
+  const kind = ['scene', 'relation', 'foreshadow'].includes(raw.kind) ? raw.kind : 'scene';
+  return {
+    id: makeId('ar'),
+    kind,
+    title: str(raw.title).slice(0, 30),
+    text,
+    at: Date.now(),
+    done: false,
+  };
+}
+
+async function generateArchiveEntries(existingTitles = []) {
+  const ctx = getContext();
+  const config = effConfig();
+  const source = await archiveSourceBlock(ctx, config);
+
+  const prompt = `你是「幻境网络」的档案管理员，负责把最近的故事整理成几条档案。
+
+${source}
+
+${ARCHIVE_RULES}
+
+${existingTitles.length ? `已有条目（不要重复）：${existingTitles.join(' / ')}\n` : ''}
+只输出 JSON：
+{
+  "entries": [
+    { "kind": "scene | relation | foreshadow", "title": "短标题", "text": "具体内容" }
+  ]
+}`;
+
+  const raw = await callAPI(prompt, 1200, 0.9);
+  const parsed = extractJson(raw, 'object');
+  const arr = Array.isArray(parsed?.entries) ? parsed.entries : (Array.isArray(parsed) ? parsed : []);
+  const list = arr.map(sanitizeArchiveEntry).filter(Boolean).slice(0, 6);
+  if (!list.length) throw new Error('一条档案都没整理出来');
+  return list;
+}
+
+function actArchive() {
+  return run('整理近期', async (data) => {
+    const existing = (getData().archive?.entries || [])
+      .map(e => str(e?.title)).filter(Boolean).slice(-12);
+    const list = await generateArchiveEntries(existing);
+
+    const d = data();
+    if (!d.archive || typeof d.archive !== 'object') d.archive = { entries: [] };
+    if (!Array.isArray(d.archive.entries)) d.archive.entries = [];
+    d.archive.entries.push(...list);
+
+    saveAll();
+    notify('success', `整理了 ${list.length} 条档案`);
+    renderArchiveCover(d);
+  });
+}
+
+const AR_KINDS = { scene: '名场面', relation: '关系', foreshadow: '伏笔', note: '批注' };
+
+function archiveCardHtml(e) {
+  const kind = AR_KINDS[e.kind] || '记录';
+  const title = str(e.title);
+  return `<article class="ar-card ar-${escapeHtml(e.kind || 'note')}" data-id="${escapeHtml(e.id)}">
+    <div class="ar-head">
+      <span class="ar-kind">${escapeHtml(kind)}</span>
+      ${e.kind === 'foreshadow' && e.done ? '<span class="ar-flag">已回收</span>' : ''}
+      <span class="ar-time">${escapeHtml(timeAgo(e.at))}</span>
+      <button type="button" class="ar-del" data-id="${escapeHtml(e.id)}" title="删除">
+        <i class="fa-solid fa-trash-can"></i>
+      </button>
+    </div>
+    ${title ? `<div class="ar-title">${escapeHtml(title)}</div>` : ''}
+    <div class="ar-text">${escapeHtml(e.text)}</div>
+    ${e.kind === 'foreshadow' ? `<div class="ar-bar">
+      <button type="button" class="ar-done-btn${e.done ? ' on' : ''}" data-id="${escapeHtml(e.id)}">
+        ${e.done ? '已回收（点一下取消）' : '标记已回收'}
+      </button>
+    </div>` : ''}
+  </article>`;
+}
+
+function renderArchive() {
+  if (!$('#forum_archive_view').length) return;
+  const $list = $('#ar_list');
+  if (!$list.length) return;
+
+  $('#ar_refresh').prop('disabled', !!busy).text(busy ? '整理中…' : '↻ 整理近期');
+
+  $('#forum_archive_view .ar-tab').removeClass('active');
+  $(`#forum_archive_view .ar-tab[data-kind="${arFilter}"]`).addClass('active');
+
+  const d = getData();
+  const all = Array.isArray(d.archive?.entries) ? d.archive.entries : [];
+  const list = (arFilter === 'all' ? all : all.filter(e => e && e.kind === arFilter)).slice().reverse();
+
+  if (!list.length) {
+    $list.html(`<div class="empty-state">
+      <i class="fa-regular fa-folder-open"></i>
+      <p>${all.length ? '这一类还没有记录' : '档案室还很空'}</p>
+      <div class="es-sub">A R C H I V E &nbsp; E M P T Y</div>
+    </div>`);
+    return;
+  }
+  $list.html(list.map(archiveCardHtml).join(''));
+}
+
 /* ============================== 同人 · 界面 ============================== */
 
 function resetFanView() {
@@ -8468,554 +8639,6 @@ function bindFanEvents() {
     renderFanworks();
   });
 }
-/* ============================== 超话 · 独立板块 ============================== */
-
-const HZ_MODES = {
-  daily: ['看日常', '写粉丝今天会随手发的小事：补档、回看、入坑、旧梗或轻松吐槽。'],
-  detail: ['扒细节', '围绕一个物件、一句话、一个动作或一个已知细节提出不同读法。没有素材就提问题，不冒充已知事实。'],
-  whatif: ['开脑洞', '写明确标为假设的平行世界、如果题、短梗或接龙；不要把脑洞写成真实剧情。'],
-};
-
-function resetStView() {
-  Object.assign(stUI, {
-    activeId: null, tab: 'all', filter: 'all', mode: 'daily', status: '', error: '',
-  });
-  $('#st_plaza_scroll, #st_detail_scroll').scrollTop(0);
-  $('#st_add_box').hide();
-  $('#st_add_toggle').attr('aria-expanded', 'false');
-  $('#st_add_box input, #hz_post_text').val('');
-}
-
-function findSuperTopic(id) {
-  if (!id) return null;
-  return getData().supertopics.list.find(t => t && String(t.id) === String(id)) || null;
-}
-
-function stPostsOf(topicId, data = getData()) {
-  return data.supertopics.posts.filter(p => p && String(p.topicId) === String(topicId));
-}
-
-function normalizeStName(raw) {
-  return str(raw).replace(/^#+|#+$/g, '').replace(/超话$/, '').trim().slice(0, 20);
-}
-
-function stKindLabel(kind) {
-  return Object.prototype.hasOwnProperty.call(ST_KINDS, kind) ? ST_KINDS[kind] : '主题';
-}
-
-function hzTabs(values, selected) {
-  return Object.entries(values).map(([key, label]) =>
-    `<button type="button" class="hz-btn" data-key="${escapeHtml(key)}"
-      aria-pressed="${key === selected}">${escapeHtml(label)}</button>`
-  ).join('');
-}
-
-function hzPostHtml(p, open) {
-  const id = escapeHtml(p.id);
-  const comments = (Array.isArray(p.posts) ? p.posts : []).filter(Boolean);
-  return `<article class="hz-post">
-    <div class="hz-meta">
-      <b dir="auto">${escapeHtml(p.author || '未署名')}</b>
-      · ${escapeHtml(timeAgo(p.createdAt))}
-      ${p.isUserClubPost ? ' · 我写的' : ''}
-      ${p.isEssence ? ' · ◆ 精选' : ''}
-    </div>
-    ${str(p.title) ? `<h3>${forumTextHtml(p, 'title', 'title')}</h3>` : ''}
-    <div>${forumTextHtml(p, 'content')}</div>
-    <div class="hz-post-actions">
-      <button type="button" class="hz-btn hz-like" data-id="${id}"
-        aria-pressed="${!!p.isLiked}">♡ ${Math.max(0, Number(p.likes) || 0)}</button>
-      <button type="button" class="hz-btn hz-pick" data-id="${id}"
-        aria-pressed="${!!p.isEssence}">${p.isEssence ? '取消精选' : '加到精选'}</button>
-      <button type="button" class="hz-btn hz-del" data-id="${id}">删除</button>
-    </div>
-    ${comments.length ? `<details data-hz-comments="${id}"${open ? ' open' : ''}>
-      <summary>展开讨论（${comments.length}）</summary>
-      ${comments.map(c => `<div class="hz-comment">
-        <b dir="auto">${escapeHtml(c.author || '匿名')}</b>
-        ${forumTextHtml(c, 'content')}
-        ${(Array.isArray(c.replies) ? c.replies : []).filter(Boolean).map(r =>
-          `<div class="hz-reply">
-            <b dir="auto">${escapeHtml(r.author || '匿名')}</b>
-            ${r.replyTo ? `<small> 回复 ${escapeHtml(r.replyTo)}</small>` : ''}
-            ${forumTextHtml(r, 'content')}
-          </div>`
-        ).join('')}
-      </div>`).join('')}
-    </details>` : ''}
-  </article>`;
-}
-
-function renderSuperTopics() {
-  if (!$('#forum_supertopic_view').length) return;
-  const d = getData();
-  const list = d.supertopics.list.filter(t => t && t.id && str(t.name));
-  const active = findSuperTopic(stUI.activeId);
-  const waiting = !!stUI.status;
-
-  $('#st_plaza_view').css('display', active ? 'none' : 'flex');
-  $('#st_detail_view').css('display', active ? 'flex' : 'none');
-  $('#st_status, #st_post_status').text(stUI.status).toggle(waiting);
-  $('#st_error, #st_post_error').text(stUI.error).toggle(!!stUI.error);
-  $('#st_discover, #st_refresh_posts, #hz_delete_topic').prop('disabled', waiting);
-
-  if (!active) {
-    stUI.activeId = null;
-    const counts = new Map();
-    for (const p of d.supertopics.posts) {
-      if (!p) continue;
-      const key = String(p.topicId);
-      counts.set(key, (counts.get(key) || 0) + 1);
-    }
-
-    $('#hz_filters').html(hzTabs({
-      all: '全部', follow: '我关注的', ...ST_KINDS,
-    }, stUI.filter));
-
-    const shown = list.filter(t =>
-      stUI.filter === 'all' ||
-      (stUI.filter === 'follow' ? t.follow : t.kind === stUI.filter)
-    ).sort((a, b) => Number(!!b.follow) - Number(!!a.follow));
-
-    $('#st_all_list').html(shown.map(t => `<button type="button" class="hz-card"
-      data-topic="${escapeHtml(t.id)}">
-      <span class="hz-card-kicker">${escapeHtml(stKindLabel(t.kind))}${t.follow ? ' / 已关注' : ''}</span>
-      <b dir="auto">${escapeHtml(t.name)}</b>
-      <span dir="auto">${escapeHtml(str(t.desc) || '这个圈还没有写介绍。')}</span>
-      <small>${counts.get(String(t.id)) || 0} 条帖子</small>
-    </button>`).join('') || '<p class="hz-empty">这里还没有圈子。可以自己建一个，或者从剧情找圈。</p>');
-    return;
-  }
-
-  const posts = stPostsOf(active.id, d).slice().reverse();
-  const selected = posts.filter(p => p.isEssence);
-  $('#st_hero').html(`<section class="hz-hero">
-    <small>${escapeHtml(stKindLabel(active.kind))} / ${posts.length} 帖</small>
-    <h3 dir="auto">${escapeHtml(active.name)}</h3>
-    <p dir="auto">${escapeHtml(active.desc || active.focus || '来聊聊你在意的细节。')}</p>
-    <button type="button" class="hz-btn" id="hz_follow"
-      aria-pressed="${!!active.follow}">${active.follow ? '✓ 已关注' : '＋ 关注'}</button>
-  </section>`);
-
-  $('#hz_modes').html(hzTabs(Object.fromEntries(
-    Object.entries(HZ_MODES).map(([key, [title]]) => [key, title])
-  ), stUI.mode));
-  $('#hz_post_tabs').html(hzTabs({ all: '最新', hot: `精选 ${selected.length}` }, stUI.tab));
-
-  const $posts = $('#st_post_list');
-  const previous = $posts.attr('data-topic');
-  const opened = new Set(previous === String(active.id)
-    ? $posts.find('details[open]').get().map(el => el.dataset.hzComments)
-    : []);
-  const shown = stUI.tab === 'hot' ? selected : posts;
-  $posts.attr('data-topic', String(active.id)).html(
-    shown.map(p => hzPostHtml(p, opened.has(String(p.id)))).join('') ||
-    `<p class="hz-empty">${stUI.tab === 'hot'
-      ? '还没有精选。看到值得留下的帖子，就点「加到精选」。'
-      : '这个圈还很安静。选个方向翻几条新帖，或者自己留第一句话。'}</p>`
-  );
-}
-
-function renderSuperTopicCover(data = getData()) {
-  const list = data.supertopics.list.filter(t => t && str(t.name));
-  const followed = list.filter(t => t.follow);
-  const names = (followed.length ? followed : list).slice(0, 3).map(t => t.name);
-
-  $('#cover_st_preview').text(names.join(' / ') || '还没有遇到同好');
-  $('#cover_st_meta').text(list.length
-    ? `${list.length} 个圈子 · 关注 ${followed.length} · ${data.supertopics.posts.length} 帖`
-    : '看日常 · 扒细节 · 开脑洞');
-}
-
-async function stDiscoverSourceBlock(ctx, config) {
-  const chars = getChars();
-  const cast = chars.slice(0, 8).map(c => {
-    const d = c.data || {};
-    const notes = [
-      macro(d.description) || macro(c.description),
-      macro(d.personality) || macro(c.personality),
-      macro(d.scenario) || macro(c.scenario),
-    ].filter(Boolean).join('\n').slice(0, 700);
-    return `【角色卡】${charName(c)}：\n${notes}`;
-  }).join('\n\n');
-
-  const chat = recentChat(ctx, 12);
-  const persona = personaText(ctx).slice(0, 1200);
-  const wi = config.readWorld ? (await worldBlock(ctx)).slice(0, 1800) : '';
-
-  return [
-    cast || '（无角色卡文本）',
-    persona ? `【用户人设】${userName()}：\n${persona}` : '',
-    config.customPrompt ? `【自定义世界观】\n${str(config.customPrompt).slice(0, 1200)}` : '',
-    wi ? `【世界书】\n${wi}` : '',
-    chat ? `【近期正文】\n${chat}` : '',
-  ].filter(Boolean).join('\n\n');
-}
-
-async function generateDiscoverSuperTopics(existingNames) {
-  const ctx = getContext();
-  const config = effConfig();
-  const source = await stDiscoverSourceBlock(ctx, config);
-
-  const prompt = `你是仿现实微博 App 的「超话社区」推荐编辑。
-请根据下面的角色卡、设定与近期正文，提取 **5 到 8 个** 最贴合该世界观的超话。
-
-【要求】
-1. 覆盖以下类型（按素材实际情况分配，不要硬编素材里没有的名字）：
-   - "person"（单人超话）：素材里出现的主要角色／成员各自的单人超话。
-   - "cp"（CP 超话）：素材里有明显互动或关系的双人组合超话（name 可用圈内顺口的 CP 名或“A×B”）。
-   - "group"（团体超话）：所属团体、组合、小队、家族、社团或阵营超话。
-   - "topic"（主题超话）：与世界观相关的兴趣／行业／作品超话（如男团卡里的“音乐”“舞台打歌”“打歌舞台”等）。
-2. "name" 不要带“超话”二字，简短自然。
-3. "focus" 写清楚这个超话聚焦的对象或关键词（例如具体人名、双人名、团体名或主题）。
-4. "desc" 写一句 10～28 字的微博超话简介，像真粉丝运营写的。
-5. 不要和这些已有的超话重名：${existingNames.join('、') || '无'}。
-
-【素材】
-${source}
-
-只输出合法 JSON：
-{
-  "topics": [
-    { "name": "超话名", "kind": "person | cp | group | topic", "focus": "聚焦对象", "desc": "一句话简介" }
-  ]
-}`;
-
-  const parsed = extractJson(await callAPI(prompt, 1200, 0.7), 'object');
-  const rawList = Array.isArray(parsed?.topics) ? parsed.topics : [];
-  const exist = new Set(existingNames.map(x => normalizeStName(x).toLowerCase()));
-  const out = [];
-
-  rawList.forEach(item => {
-    if (!item || typeof item !== 'object') return;
-    const name = normalizeStName(item.name);
-    if (!name) return;
-    const key = name.toLowerCase();
-    if (exist.has(key)) return;
-    exist.add(key);
-
-    const kind = Object.prototype.hasOwnProperty.call(ST_KINDS, item.kind) ? item.kind : 'topic';
-    out.push({
-      id: makeId('st'),
-      name,
-      kind,
-      focus: str(item.focus || name).slice(0, 60),
-      desc: str(item.desc).slice(0, 80),
-      follow: false,
-      streak: 0,
-      lastCheck: '',
-      createdAt: Date.now(),
-    });
-  });
-
-  if (!out.length) throw new Error('没有提取到新的超话');
-  return out;
-}
-
-async function generateSuperTopicPosts(topic, mode = 'daily') {
-  const ctx = getContext();
-  const config = effConfig();
-  const sc = scaleOf(config);
-  const lang = langBlock('forum', true);
-
-  const chars = getChars();
-  const castNames = chars.map(charName).join('、');
-  const focus = str(topic.focus) || topic.name;
-
-  const kindRule = {
-    person: `【单人超话 · 绝对聚焦】
-本超话是「${topic.name}」的个人超话（聚焦对象：${focus}）。
-- 只生成围绕 **${focus}** 本人的粉圈日常：安利、直拍/物料截图吐槽、名场面考古、颜值/性格彩虹屁、行程期待、穿搭讨论、小梗。
-- **严禁**强行扯进当前聊天的无关主线剧情或其他无关人物戏份！即使要提队友/他人，也只能一笔带过，主角永远是 ${focus}。`,
-
-    cp: `【CP 超话 · 绝对聚焦】
-本超话是「${topic.name}」的 CP 超话（聚焦双人：${focus}）。
-- 只生成围绕 **${focus}** 这对双人的嗑点内容：同框糖点分析、眼神细节、互动拉丝、产粮预告、脑洞安利、双向箭头剪辑讨论、姐妹一起嗑晕的激动发言。
-- 语气像真实微博 CP 超话：有“放大镜女孩”“显微镜分析党”，也有轻松短吐槽。
-- **严禁**拆 CP、拉踩别家或扯无关主线剧情。`,
-
-    group: `【团体超话 · 绝对聚焦】
-本超话是「${topic.name}」的团体/阵营超话（聚焦：${focus}）。
-- 生成团粉视角的日常：合体物料、团综/日常吐槽、群像氛围、应援打投、舞台/活动讨论、回忆杀。`,
-
-    topic: `【主题超话 · 绝对聚焦】
-本超话是「${topic.name}」的主题超话（聚焦：${focus}）。
-- 生成该圈子垂直内容：作品/音乐/企划安利、幕后讨论、入坑指南、盘点测评、日常水贴。`,
-  }[topic.kind] || `【超话聚焦】只写与「${topic.name}」（${focus}）高度相关的内容。`;
-
-  const existing = stPostsOf(topic.id).slice(-6).map(p => str(p.title) || str(p.content).slice(0, 20)).filter(Boolean);
-  const count = 2 + Math.floor(Math.random() * 2);
-  const replyGoal = Math.min(4, Math.max(2, sc.posts));
-
-  const prompt = `你是仿现实微博 App 的「超话社区」内容生成器。
-现在你在 **「${topic.name}超话」** 里生成 **${count} 条** 超话新帖。
-${lang}
-${kindRule}
-
-【本轮发帖方向：${(HZ_MODES[mode] || HZ_MODES.daily)[0]}】
-${(HZ_MODES[mode] || HZ_MODES.daily)[1]}
-圈子分类决定聊谁或聊什么；本轮方向决定怎么写。两者同时遵守。
-同一批帖子要有不同切口，不能只是换个网名重复夸同一件事。
-至少一条评论要提出具体的补充、疑问或不同读法。
-
-【基础信息（仅用于确认人名/称呼，不要把无关正文剧情搬进来）】
-已知人物：${castNames || '无'}
-超话简介：${str(topic.desc) || '无'}
-${existing.length ? `近期已有帖子（不要重复）：${existing.join(' / ')}\n` : ''}
-【帖子写法】
-1. 每条都必须是虚构粉丝/网友发帖，严禁扮演本人。
-2. 语气完全像真微博超话：短平快、口语化、有情绪、带一点自然小表情或话题感，允许出现“有没有同好”“救命”“谁懂啊”等自然表达（非中文时用目标语言圈内自然表达）。
-3. 每条帖子带 ${replyGoal} 条左右评论，可以有 0～2 条简短楼中楼。
-4. "title" 在微博超话里可以为空数组 []，也可以是一句短标题。
-5. "essence" 填 boolean，大约三成值得进「精华」的内容设为 true。
-
-只输出 JSON 数组，每个元素形如：
-{
-  "type": "weibo",
-  "title": [],
-  "author": "粉丝网名",
-  "content": [
-    { "src": "正文段落原文", "zh": "对应简体中文译文（中文填\"\"）" }
-  ],
-  "tags": ["标签1"],
-  "essence": false,
-  "posts": [
-    {
-      "author": "评论网名",
-      "content": [
-        { "src": "评论原文", "zh": "对应简体中文译文（中文填\"\"）" }
-      ],
-      "replies": []
-    }
-  ]
-}`;
-
-  const parsed = await callForumJSON(prompt, tokenBudget(count, sc) + 500, 'array');
-  const list = (Array.isArray(parsed) ? parsed : [parsed])
-    .map(raw => {
-      const t = sanitizeThread(raw, {
-        type: 'weibo',
-        topicId: topic.id,
-        isEssence: !!raw?.essence,
-      }, { ...sc, posts: replyGoal, replies: Math.min(2, sc.replies) });
-      return t;
-    })
-    .filter(Boolean);
-
-  if (!list.length) throw new Error('超话没有生成出可用帖子');
-  return list;
-}
-
-async function runClub(label, work) {
-  if (blockedNow()) return;
-  if (getData() === detachedStore) {
-    notify('warning', '先打开一个聊天，再使用同好站');
-    return;
-  }
-
-  const revision = chatRevision;
-  stUI.status = label;
-  stUI.error = '';
-  try {
-    await run(label, async current => {
-      try {
-        renderSuperTopics();
-        await work(current);
-      } catch (e) {
-        if (revision === chatRevision) stUI.error = str(e?.message || e);
-        throw e;
-      }
-    });
-  } finally {
-    if (revision === chatRevision) {
-      stUI.status = '';
-      if (networkModule === 'supertopic') renderSuperTopics();
-    }
-  }
-}
-
-function actDiscoverSuperTopics() {
-  return runClub('正在从剧情找圈…', async current => {
-    const names = getData().supertopics.list.filter(Boolean).map(t => t.name);
-    const added = await generateDiscoverSuperTopics(names);
-    const d = current();
-    // 请求期间可能手动建圈；提交时再按名称去重。
-    const have = new Set(d.supertopics.list.filter(Boolean)
-      .map(t => normalizeStName(t.name).toLowerCase()));
-    const fresh = added.filter(t => !have.has(normalizeStName(t.name).toLowerCase()));
-    if (!fresh.length) throw new Error('这次找到的圈子已经存在');
-    d.supertopics.list.push(...fresh);
-    bumpNetworkIssue(d);
-    notify('success', `找到了 ${fresh.length} 个新圈子`);
-  });
-}
-
-function actRefreshSuperTopic(topicId) {
-  const topic = findSuperTopic(topicId);
-  if (!topic) return;
-  const mode = stUI.mode;
-
-  return runClub(`「${topic.name}」正在更新…`, async current => {
-    const posts = await generateSuperTopicPosts({ ...topic }, mode);
-    const d = current();
-    if (!findSuperTopic(topicId)) throw new Error('这个圈子已经被删除');
-    d.supertopics.posts.push(...posts);
-    bumpNetworkIssue(d);
-    if (String(stUI.activeId) === String(topicId)) stUI.tab = 'all';
-    notify('success', `新增 ${posts.length} 条圈内帖子`);
-  });
-}
-
-function bindSuperTopicEvents() {
-  const $view = $('#forum_supertopic_view');
-  $view.off('.forumSt');
-
-  $view.on('click.forumSt', '#st_discover', actDiscoverSuperTopics);
-  $view.on('click.forumSt', '#st_refresh_posts', () => actRefreshSuperTopic(stUI.activeId));
-
-  $view.on('click.forumSt', '#hz_filters button, #hz_modes button, #hz_post_tabs button', function () {
-    const group = this.parentElement.id;
-    const key = this.dataset.key;
-    if (group === 'hz_filters') stUI.filter = key;
-    if (group === 'hz_modes') stUI.mode = key;
-    if (group === 'hz_post_tabs') stUI.tab = key;
-    renderSuperTopics();
-  });
-
-  $view.on('click.forumSt', '.hz-card[data-topic]', function () {
-    const t = findSuperTopic(this.dataset.topic);
-    if (!t) return;
-    if (String(stUI.activeId) !== String(t.id)) {
-      $('#hz_post_text').val('');
-      $('#st_detail_view .hz-compose').prop('open', false);
-    }
-    stUI.activeId = t.id;
-    stUI.tab = 'all';
-    stUI.error = '';
-    renderSuperTopics();
-    $('#st_detail_scroll').scrollTop(0);
-  });
-
-  $view.on('click.forumSt', '#st_back_plaza', e => {
-    // 阻止旧的 .network-home 委托事件把用户直接送回六栏目录。
-    e.stopPropagation();
-    stUI.activeId = null;
-    stUI.error = '';
-    renderSuperTopics();
-  });
-
-  $view.on('click.forumSt', '#st_add_toggle', function () {
-    const show = $(this).attr('aria-expanded') !== 'true';
-    $(this).attr('aria-expanded', String(show));
-    $('#st_add_box').toggle(show);
-    if (show) $('#st_add_name').trigger('focus');
-  });
-
-  $view.on('submit.forumSt', '#st_add_box', e => {
-    e.preventDefault();
-    const d = getData();
-    if (d === detachedStore) return notify('warning', '先打开一个聊天');
-    const name = normalizeStName($('#st_add_name').val());
-    if (!name) return notify('warning', '先写个圈名');
-    if (d.supertopics.list.some(t => normalizeStName(t?.name).toLowerCase() === name.toLowerCase())) {
-      return notify('info', '这个圈子已经存在');
-    }
-
-    const kind = str($('#st_add_kind').val());
-    d.supertopics.list.unshift({
-      id: makeId('st'), name,
-      kind: Object.prototype.hasOwnProperty.call(ST_KINDS, kind) ? kind : 'topic',
-      focus: str($('#st_add_focus').val()).slice(0, 40) || name,
-      desc: str($('#st_add_desc').val()).slice(0, 60),
-      follow: true, streak: 0, lastCheck: '', createdAt: Date.now(),
-    });
-    saveAll();
-    e.currentTarget.reset();
-    $('#st_add_box').hide();
-    $('#st_add_toggle').attr('aria-expanded', 'false');
-    stUI.filter = 'all';
-    renderSuperTopics();
-    renderCover(d);
-  });
-
-  $view.on('click.forumSt', '#hz_follow', () => {
-    const t = findSuperTopic(stUI.activeId);
-    if (!t) return;
-    t.follow = !t.follow;
-    saveAll();
-    renderSuperTopics();
-    renderCover();
-  });
-
-  $view.on('submit.forumSt', '#hz_post_form', e => {
-    e.preventDefault();
-    const t = findSuperTopic(stUI.activeId);
-    const text = str($('#hz_post_text').val()).slice(0, 500);
-    if (!t || !text || getData() === detachedStore) return;
-    const d = getData();
-    d.supertopics.posts.push({
-      id: makeId('stp'), topicId: t.id, type: 'weibo',
-      title: '', content: text, author: myAlias(),
-      tags: [], posts: [], likes: 0, isLiked: false, isEssence: false,
-      isUserClubPost: true, createdAt: Date.now(),
-    });
-    saveAll();
-    $('#hz_post_text').val('');
-    $('#st_detail_view .hz-compose').prop('open', false);
-    stUI.tab = 'all';
-    renderSuperTopics();
-    renderCover(d);
-  });
-
-  $view.on('click.forumSt', '#hz_delete_topic', () => {
-    if (anyBusy()) return notify('info', '等当前生成结束再删除');
-    const t = findSuperTopic(stUI.activeId);
-    if (!t || !confirm(`删除「${t.name}」和圈内所有帖子？此操作不可撤销。`)) return;
-    const d = getData();
-    d.supertopics.list = d.supertopics.list.filter(x => String(x?.id) !== String(t.id));
-    d.supertopics.posts = d.supertopics.posts.filter(p => String(p?.topicId) !== String(t.id));
-    stUI.activeId = null;
-    saveAll();
-    renderSuperTopics();
-    renderCover(d);
-  });
-
-  $view.on('click.forumSt', '.hz-like, .hz-pick, .hz-del', function () {
-    const d = getData();
-    const id = this.dataset.id;
-    const idx = d.supertopics.posts.findIndex(p =>
-      String(p?.id) === id && String(p?.topicId) === String(stUI.activeId));
-    if (idx < 0) return;
-    const p = d.supertopics.posts[idx];
-
-    if (this.classList.contains('hz-like')) {
-      p.isLiked = !p.isLiked;
-      p.likes = Math.max(0, (Number(p.likes) || 0) + (p.isLiked ? 1 : -1));
-      saveAll();
-      $(this).attr('aria-pressed', String(p.isLiked)).text(`♡ ${p.likes}`);
-      return;
-    }
-    if (this.classList.contains('hz-pick')) {
-      p.isEssence = !p.isEssence;
-      saveAll();
-      renderSuperTopics();
-      return;
-    }
-
-    d.supertopics.posts.splice(idx, 1);
-    saveAll();
-    renderSuperTopics();
-    renderCover(d);
-    showUndo('已删除一条圈内帖子', () => {
-      const fresh = getData();
-      if (!findSuperTopic(p.topicId) || fresh.supertopics.posts.some(x => String(x?.id) === id)) return;
-      fresh.supertopics.posts.splice(Math.min(idx, fresh.supertopics.posts.length), 0, p);
-      saveAll();
-      renderSuperTopics();
-      renderCover(fresh);
-    });
-  });
-}
 
 /* ============================== 玄学渲染 ============================== */
 
@@ -9331,7 +8954,7 @@ function switchNetworkModule(name, returnTo = 'cover', skipAuto = false) {
     communication: '#forum_msg_panel',
     media: '#forum_media_view',
     fanworks: '#forum_fanworks_view',
-        supertopic: '#forum_supertopic_view',
+        archive: '#forum_archive_view',
     divination: '#forum_divination_view',
   };
 
@@ -9362,8 +8985,8 @@ function switchNetworkModule(name, returnTo = 'cover', skipAuto = false) {
     renderFanworks();
   } else if (module === 'divination') {
     renderDivination();
-      } else if (module === 'supertopic') {
-    renderSuperTopics();
+      } else if (module === 'archive') {
+    renderArchive();
   } else if (module === 'communication') {
         communicationReturn = ['community', 'divination'].includes(returnTo)
       ? returnTo
@@ -9590,7 +9213,6 @@ function resetDetachedStore() {
       detachedStore.weibo = { topics: {}, tipsTotal: 0 };
         detachedStore.blockedUsers = [];
   detachedStore.div = { tarot: null, lot: null };
-    detachedStore.supertopics = { list: [], posts: [] };
   detachedStore.fan = { works: [] };
 }
 
@@ -9662,7 +9284,6 @@ function bindEvents() {
   bindDrag();
   bindResize();
   bindWindowResize();
-    bindSuperTopicEvents();
    bindFanEvents();
     /* ---------- 网络目录入口 ---------- */
   $(document).on('click', '#forum_panel .cover-entry', function () {
@@ -9862,12 +9483,6 @@ function bindEvents() {
     if ($('#forum_gen_sheet').is(':visible')) { $('#forum_gen_sheet').hide(); return; }
     if ($('#forum_msg_panel').is(':visible')) {
       returnFromCommunication();
-      return;
-    }
-        if (networkModule === 'supertopic' && stUI.activeId) {
-      stUI.activeId = null;
-      stUI.error = '';
-      renderSuperTopics();
       return;
     }
     if (networkModule !== 'cover') {
@@ -10100,7 +9715,73 @@ function bindEvents() {
     saveAll();
     $(this).closest('.vote-box').replaceWith(voteHtml(t));
   });
-    /* ---------- 朋友圈：点赞 / 评论 ---------- */
+    /* ---------- 档案室 ---------- */
+  $(document).on('click', '#ar_refresh', () => actArchive());
+
+  $(document).on('submit', '#ar_add_form', function (e) {
+    e.preventDefault();
+    const text = str($('#ar_add_input').val());
+    if (!text) { notify('warning', '写点什么再记'); return; }
+    const d = getData();
+    if (!d.archive || typeof d.archive !== 'object') d.archive = { entries: [] };
+    if (!Array.isArray(d.archive.entries)) d.archive.entries = [];
+    d.archive.entries.push({
+      id: makeId('ar'),
+      kind: 'note',
+      title: '',
+      text: text.slice(0, 300),
+      at: Date.now(),
+      done: false,
+    });
+    $('#ar_add_input').val('');
+    saveAll();
+    renderArchive();
+    renderArchiveCover(d);
+    notify('success', '记下了');
+  });
+
+  $(document).on('click', '#forum_archive_view .ar-del', function (e) {
+    e.stopPropagation();
+    const id = String($(this).attr('data-id'));
+    const d = getData();
+    const list = d.archive?.entries;
+    if (!Array.isArray(list)) return;
+    const idx = list.findIndex(x => String(x?.id) === id);
+    if (idx < 0) return;
+    const snap = list[idx];
+    list.splice(idx, 1);
+    saveAll();
+    renderArchive();
+    renderArchiveCover(d);
+    showUndo('已删除一条档案', () => {
+      const fresh = getData();
+      if (!fresh.archive || !Array.isArray(fresh.archive.entries)) return;
+      if (fresh.archive.entries.some(x => String(x?.id) === id)) return;
+      fresh.archive.entries.splice(Math.min(idx, fresh.archive.entries.length), 0, snap);
+      saveAll();
+      renderArchive();
+      renderArchiveCover(fresh);
+    });
+  });
+
+  $(document).on('click', '#forum_archive_view .ar-done-btn', function (e) {
+    e.stopPropagation();
+    const id = String($(this).attr('data-id'));
+    const list = getData().archive?.entries;
+    if (!Array.isArray(list)) return;
+    const item = list.find(x => String(x?.id) === id);
+    if (!item) return;
+    item.done = !item.done;
+    saveAll();
+    renderArchive();
+  });
+
+  $(document).on('click', '#forum_archive_view .ar-tab', function () {
+    arFilter = String($(this).attr('data-kind') || 'all');
+    renderArchive();
+  });
+
+  /* ---------- 朋友圈：点赞 / 评论 ---------- */
   $(document).on('click', '#forum_panel .mo-like-btn', function (e) {
     e.stopPropagation();
     const id = String($(this).attr('data-id'));
@@ -10997,6 +10678,7 @@ function bindEvents() {
       $('#forum_auto_char').val(au.char);
       $('#forum_auto_dm').val(au.dm);
       $('#forum_auto_harass').val(au.harass);
+      $('#forum_auto_moment').val(au.moment);
 
       const c = getCounters();
       const parts = [];
@@ -11004,6 +10686,7 @@ function bindEvents() {
       if (au.char) parts.push(`角色 ${c.char}/${au.char}`);
       if (au.dm) parts.push(`网友 ${c.dm}/${au.dm}`);
       if (au.harass) parts.push(`骚扰 ${c.harass}/${au.harass}`);
+      if (au.moment) parts.push(`朋友圈 ${c.moment}/${au.moment}`);
       $('#auto_stat').text(parts.length ? '当前进度：' + parts.join(' · ') : '');
 
       $('#forum_custom_prompt').val(eff.customPrompt || '');
@@ -11077,7 +10760,7 @@ function bindEvents() {
     expandedReplies.clear();
     data.div = { tarot: null, lot: null };
     data.fan = { works: [] };
-        data.supertopics = { list: [], posts: [] };
+    data.archive = { entries: [] };
     data.issueCount = 0;
     paperViewNo = null;
     forumRenderLimit = FORUM_PAGE_SIZE;
@@ -11096,7 +10779,6 @@ function bindEvents() {
     render();
     if (networkModule === 'media' && $('#forum_panel').is(':visible')) renderPaper();
     if (networkModule === 'divination' && $('#forum_panel').is(':visible')) renderDivination();
-        if (networkModule === 'supertopic' && $('#forum_panel').is(':visible')) renderSuperTopics();
     $('#forum_modal_overlay').hide();
   });
 
@@ -11170,6 +10852,7 @@ function bindEvents() {
       autoChar: clampInt($('#forum_auto_char').val(), 0, 99, 0),
       autoDM: clampInt($('#forum_auto_dm').val(), 0, 99, 0),
       autoHarass: clampInt($('#forum_auto_harass').val(), 0, 99, 0),
+      autoMoment: clampInt($('#forum_auto_moment').val(), 0, 99, 0),
     });
 
     saveSecret({
@@ -11191,6 +10874,7 @@ function bindEvents() {
     if (au.char) on.push(`角色/${au.char}`);
     if (au.dm) on.push(`网友/${au.dm}`);
     if (au.harass) on.push(`骚扰/${au.harass}`);
+    if (au.moment) on.push(`朋友圈/${au.moment}`);
     notify('success', `配置已保存 · 距离：${['无关', '擦边', '直击', '读者'][level]}${useLocal ? ' · 仅本聊天' : ''}${on.length ? ' · 自动：' + on.join(' ') : ''}`);
   });
 }

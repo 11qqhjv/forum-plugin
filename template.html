@@ -102,15 +102,15 @@
           <i class="fa-solid fa-arrow-right"></i>
         </button>
 
-        <button type="button" class="cover-entry" data-module="supertopic">
+        <button type="button" class="cover-entry" data-module="archive">
           <span class="cover-entry-no">06</span>
           <span class="cover-entry-body">
             <span class="cover-entry-heading">
-              <b>超话</b>
-              <small>SUPER TOPIC</small>
+              <b>档案室</b>
+              <small>ARCHIVE</small>
             </span>
-            <span class="cover-entry-preview" id="cover_st_preview">还没发现相关超话</span>
-            <span class="cover-entry-meta" id="cover_st_meta">单人 · CP · 团体 · 主题</span>
+            <span class="cover-entry-preview" id="cover_ar_preview">还没有整理过故事</span>
+            <span class="cover-entry-meta" id="cover_ar_meta">名场面 · 关系 · 伏笔 · 批注</span>
           </span>
           <i class="fa-solid fa-arrow-right"></i>
         </button>
@@ -287,85 +287,33 @@
       </div>
     </div>
   </div>
-    <!-- ==================== 同好站 ==================== -->
-<div id="forum_supertopic_view" class="network-view hz-shell" style="display:none;">
-  <div id="st_plaza_view" class="st-pane">
-    <header class="network-page-head hz-page-head">
-      <button type="button" class="network-home" aria-label="返回目录">←</button>
-      <h2>同好站</h2>
-      <button type="button" class="hz-btn hz-end" id="st_discover">从剧情找圈</button>
-    </header>
+  
 
-    <div class="hz-scroll" id="st_plaza_scroll">
-      <div class="hz-inner">
-        <div class="hz-intro">
-          <small>06 / FAN CLUBS</small>
-          <h3>有人也在意这一幕。</h3>
-          <p>给喜欢的人、关系和细节留个地方。</p>
-          <button type="button" class="hz-btn" id="st_add_toggle"
-                  aria-expanded="false" aria-controls="st_add_box">＋ 自己建圈</button>
-        </div>
-
-        <form class="hz-form" id="st_add_box" style="display:none;">
-          <label>圈名 <input id="st_add_name" maxlength="20" required></label>
-          <label>分类
-            <select id="st_add_kind">
-              <option value="person">单人</option>
-              <option value="cp">CP</option>
-              <option value="group">团体</option>
-              <option value="topic">主题</option>
-            </select>
-          </label>
-          <label>聚焦对象（选填） <input id="st_add_focus" maxlength="40"></label>
-          <label>一句话介绍（选填） <input id="st_add_desc" maxlength="60"></label>
-          <button type="submit" class="hz-btn hz-primary">创建并关注</button>
-        </form>
-
-        <div id="st_status" class="hz-status" role="status" style="display:none;"></div>
-        <div id="st_error" class="hz-error" role="alert" style="display:none;"></div>
-
-        <nav class="hz-tabs" id="hz_filters" aria-label="圈子分类"></nav>
-        <div class="hz-grid" id="st_all_list"></div>
-        <p class="hz-note">自己建圈不调用模型；「从剧情找圈」会把近期正文、角色卡与相关设定发送给当前模型。</p>
-      </div>
+  <!-- ==================== 档案室 ==================== -->
+  <div id="forum_archive_view" class="network-view" style="display: none;">
+    <div class="network-page-head">
+      <button type="button" class="network-home" title="返回目录" aria-label="返回目录">
+        <i class="fa-solid fa-arrow-left"></i>
+      </button>
+      <h2>档案室</h2>
+      <button type="button" class="ar-primary" id="ar_refresh" title="整理近期剧情">↻ 整理近期</button>
     </div>
-  </div>
 
-  <div id="st_detail_view" class="st-pane" style="display:none;">
-    <header class="network-page-head hz-page-head">
-      <button type="button" class="network-home" id="st_back_plaza"
-              aria-label="返回同好站">←</button>
-      <h2>圈内</h2>
-      <button type="button" class="hz-btn hz-end" id="hz_delete_topic">删除圈子</button>
-    </header>
-
-    <div class="hz-scroll" id="st_detail_scroll">
-      <div class="hz-inner">
-        <div id="st_hero"></div>
-        <div id="st_post_status" class="hz-status" role="status" style="display:none;"></div>
-        <div id="st_post_error" class="hz-error" role="alert" style="display:none;"></div>
-
-        <div class="hz-control">
-          <span>今天想看什么？</span>
-          <div class="hz-tabs" id="hz_modes" aria-label="新帖方向"></div>
-          <button type="button" class="hz-btn hz-primary" id="st_refresh_posts">翻几条新帖</button>
-        </div>
-
-        <details class="hz-compose">
-          <summary>＋ 我也留一句 <small>不调用模型</small></summary>
-          <form id="hz_post_form">
-            <label for="hz_post_text">想说的话</label>
-            <textarea id="hz_post_text" rows="3" maxlength="500" required></textarea>
-            <button type="submit" class="hz-btn hz-primary">发到圈内</button>
-          </form>
-        </details>
-
-        <nav class="hz-tabs" id="hz_post_tabs" aria-label="帖子筛选"></nav>
-        <div id="st_post_list"></div>
-      </div>
+    <div class="ar-tabs" id="ar_tabs">
+      <div class="ar-tab active" data-kind="all">全部</div>
+      <div class="ar-tab" data-kind="scene">名场面</div>
+      <div class="ar-tab" data-kind="relation">关系</div>
+      <div class="ar-tab" data-kind="foreshadow">伏笔</div>
+      <div class="ar-tab" data-kind="note">批注</div>
     </div>
+
+    <div class="ar-scroll" id="ar_list"></div>
+
+    <form class="ar-add" id="ar_add_form">
+      <input type="text" id="ar_add_input" placeholder="自己写一条批注…" maxlength="200">
+      <button type="submit">记下</button>
+    </form>
   </div>
-</div>
 
   <!-- ==================== 主界面 ==================== -->
   <div id="forum_main_view" class="forum-main-view">
@@ -846,6 +794,14 @@
                 <div class="num-cell-row">
                   <em>每</em>
                   <input type="number" id="forum_auto_harass" class="forum-set-input num" min="0" max="99" value="0">
+                  <em>轮</em>
+                </div>
+              </div>
+              <div class="num-cell">
+                <span>朋友圈</span>
+                <div class="num-cell-row">
+                  <em>每</em>
+                  <input type="number" id="forum_auto_moment" class="forum-set-input num" min="0" max="99" value="0">
                   <em>轮</em>
                 </div>
               </div>
